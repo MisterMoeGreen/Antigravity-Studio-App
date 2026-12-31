@@ -29,6 +29,7 @@ object AgyNotificationManager {
 
     const val NOTIF_ID_COMPLETION = 3001
     const val NOTIF_ID_BG_TASK_COMPLETION = 3002
+    const val NOTIF_ID_PERMISSION = 3003
     const val NOTIF_ID_LIVE_PROGRESS = 4001
 
     const val ACTION_OPEN_SESSION = "ai.agy.app.action.OPEN_SESSION"
@@ -606,6 +607,48 @@ object AgyNotificationManager {
                         turnStatus = if (exitCode == 0 && !status.equals("ERROR", ignoreCase = true)) "COMPLETED" else "ERROR",
                         isBackgroundTask = isBackgroundTask
                     )
+                }
+                "permission_request" -> {
+                    if (!hasNotificationPermission(context)) return
+                    val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                    val title = obj.optString("title", "Approval needed").trim().ifEmpty { "Approval needed" }
+                    val preview = sanitizeMarkdownPreview(obj.optString("preview", "Action requires your confirmation."))
+                        .ifEmpty { "Action requires your confirmation." }
+                    val clickIntent = Intent(context, MainActivity::class.java).apply {
+                        action = ACTION_OPEN_SESSION
+                        data = Uri.parse("agy://notif/permission/${Uri.encode(cid)}")
+                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra(EXTRA_CONVERSATION_ID, cid)
+                    }
+                    val reqCode = (cid.hashCode() and 0x0FFFFFFF) or 0x70000000
+                    val contentPendingIntent = PendingIntent.getActivity(
+                        context,
+                        reqCode,
+                        clickIntent,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                    val notification = NotificationCompat.Builder(context, CHANNEL_ID_COMPLETION)
+                        .setSmallIcon(R.drawable.ic_stat_antigravity)
+                        .setColor(ContextCompat.getColor(context, R.color.brand_primary))
+                        .setContentTitle(title)
+                        .setContentText(preview)
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
+                        .setContentIntent(contentPendingIntent)
+                        .setAutoCancel(true)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setDefaults(NotificationCompat.DEFAULT_ALL)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                        .build()
+                    try {
+                        nm.notify(cid, NOTIF_ID_PERMISSION, notification)
+                    } catch (e: SecurityException) {
+                        Log.w(TAG, "POST_NOTIFICATIONS not granted: ${e.message}")
+                    }
+                }
+                "permission_dismissed" -> {
+                    val nm = context.getSystemService(NotificationManager::class.java)
+                    nm?.cancel(cid, NOTIF_ID_PERMISSION)
                 }
             }
         } catch (e: Exception) {

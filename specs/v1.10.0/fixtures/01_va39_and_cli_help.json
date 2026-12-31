@@ -1,0 +1,232 @@
+{
+  "manifest": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.7-6098544143237120/linux-arm/cli_linux_arm64.tar.gz",
+    "version": "1.6.7",
+    "sha512": "07912ba513449f8804faf28dccf258482a104121f1c661f517f61dba1518533abcccef3451ef7b0463648a7260745ef2f088964a1c2de82d9727aacbab57eddd",
+    "computed_sha512_matches": true,
+    "tar_bytes": 123202706
+  },
+  "binary": {
+    "raw_bytes": 355947520,
+    "patched_bytes": 355947520,
+    "patch_ok": true,
+    "patch_err": "",
+    "patch_stats": {
+      "ubfx": 7,
+      "lsl": 27,
+      "mask": 0,
+      "mmap": 3,
+      "words": 7,
+      "fac": 1
+    }
+  },
+  "version_check": {
+    "args": [
+      "--version"
+    ],
+    "returncode": 0,
+    "stdout": "1.6.7\n",
+    "stdout_repr": "'1.6.7\\n'",
+    "stderr": "",
+    "stderr_repr": "''",
+    "regex_semver": "1.6.7",
+    "gte_1_6_6": true
+  },
+  "helps": {
+    "--help": {
+      "args": [
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage of agy.patched:\n  --add-dir                       Add a directory to the workspace (repeatable) (default [])\n  --agent                         Agent for the current CLI session\n  -c                              Short alias for --continue\n  --continue                      Continue the most recent conversation\n  --conversation                  Resume a previous conversation by ID\n  --dangerously-skip-permissions  Auto-approve all tool permission requests without prompting\n  --disable-slash-commands        Disable slash command and skill expansion in print mode\n  --effort                        Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)\n  --hub                           Serve the Web UI on a local port instead of the terminal UI\n  --hub-port                      Port for the web UI in --hub mode; 0 uses 4400 (default 0)\n  -i                              Short alias for --prompt-interactive\n  --input-format                  Input format for print mode (text, stream-json). stream-json reads one NDJSON message per line from stdin and runs a turn for each; it requires --output-format stream-json (default text)\n  --json-schema                   Optional JSON schema string or path to a schema file to enforce structured output (for stream-json, only applicable to the final result)\n  --log-file                      Override CLI log file path\n  --mode                          Set the agent execution mode for this session (accept-edits, auto, plan)\n  --model                         Model for the current CLI session\n  --new-project                   Create a new project for this session\n  --no-server                     Run with an embedded language server instead of attaching to or starting a shared server\n  --output-format                 Output format for print mode (text, json, stream-json) (default text)\n  -p                              Short alias for --print\n  --print                         Run a single prompt non-interactively and print the response\n  --print-timeout                 Optional time limit for print mode; 0 waits until the turn completes (default 0s)\n  --project                       Project ID or project name for the current CLI session\n  --prompt                        Alias for --print\n  --prompt-interactive            Run an initial prompt interactively and continue the session\n  -r                              Short alias for --conversation\n  --remote-agent                  Run this session's conversations using remote agents; --project then names a remote project by ID or name, otherwise they open in this machine's default remote project\n  --remote-control                Create a remote connection for the CLI session on start up\n  --resume                        Alias for --conversation\n  --sandbox                       Run in a sandbox with terminal restrictions enabled\n  --server                        Attach to a running shared CLI server (fail if none is running)\n  --settings                      Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path\n\nAvailable subcommands:\n  acp             Start the Agent Client Protocol (ACP) stdio server\n  agent           List available agents\n  agents          List available agents\n  agentview       Open the CLI on the Agent View: every conversation, what waits on you\n  changelog       Show changelog and release notes\n  conversations   Manage saved conversations (list, clean, compact)\n  help            Show help for subcommands\n  install         Configure environment paths and shell settings\n  login           Sign in to your account\n  logout          Sign out and clear saved credentials\n  mcp             Manage MCP servers (add, remove, list, enable, disable)\n  mic-serve       Serve this machine's microphone to a CLI on another host\n  models          List available models\n  plugin          Manage plugins (install, uninstall, list, enable, disable)\n  plugins         Alias for plugin\n  remote-control  Connect this machine to web/mobile Remote Control (start, status, stop)\n  server          Manage the shared local CLI server (start, status, stop, restart, run)\n  update          Update CLI\n  usage           Show account quota usage\n",
+      "stderr_repr": "\"Usage of agy.patched:\\n  --add-dir                       Add a directory to the workspace (repeatable) (default [])\\n  --agent                         Agent for the current CLI session\\n  -c                              Short alias for --continue\\n  --continue                      Continue the most recent conversation\\n  --conversation                  Resume a previous conversation by ID\\n  --dangerously-skip-permissions  Auto-approve all tool permission requests without prompting\\n  --disable-slash-commands        Disable slash command and skill expansion in print mode\\n  --effort                        Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)\\n  --hub                           Serve the Web UI on a local port instead of the terminal UI\\n  --hub-port                      Port for the web UI in --hub mode; 0 uses 4400 (default 0)\\n  -i                              Short alias for --prompt-interactive\\n  --input-format                  Input format for print mode (text, stream-json). stream-json reads one NDJSON message per line from stdin and runs a turn for each; it requires --output-format stream-json (default text)\\n  --json-schema                   Optional JSON schema string or path to a schema file to enforce structured output (for stream-json, only applicable to the final result)\\n  --log-file                      Override CLI log file path\\n  --mode                          Set the agent execution mode for this session (accept-edits, auto, plan)\\n  --model                         Model for the current CLI session\\n  --new-project                   Create a new project for this session\\n  --no-server                     Run with an embedded language server instead of attaching to or starting a shared server\\n  --output-format                 Output format for print mode (text, json, stream-json) (default text)\\n  -p                              Short alias for --print\\n  --print                         Run a single prompt non-interactively and print the response\\n  --print-timeout                 Optional time limit for print mode; 0 waits until the turn completes (default 0s)\\n  --project                       Project ID or project name for the current CLI session\\n  --prompt                        Alias for --print\\n  --prompt-interactive            Run an initial prompt interactively and continue the session\\n  -r                              Short alias for --conversation\\n  --remote-agent                  Run this session's conversations using remote agents; --project then names a remote project by ID or name, otherwise they open in this machine's default remote project\\n  --remote-control                Create a remote connection for the CLI session on start up\\n  --resume                        Alias for --conversation\\n  --sandbox                       Run in a sandbox with terminal restrictions enabled\\n  --server                        Attach to a running shared CLI server (fail if none is running)\\n  --settings                      Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path\\n\\nAvailable subcommands:\\n  acp             Start the Agent Client Protocol (ACP) stdio server\\n  agent           List available agents\\n  agents          List available agents\\n  agentview       Open the CLI on the Agent View: every conversation, what waits on you\\n  changelog       Show changelog and release notes\\n  conversations   Manage saved conversations (list, clean, compact)\\n  help            Show help for subcommands\\n  install         Configure environment paths and shell settings\\n  login           Sign in to your account\\n  logout          Sign out and clear saved credentials\\n  mcp             Manage MCP servers (add, remove, list, enable, disable)\\n  mic-serve       Serve this machine's microphone to a CLI on another host\\n  models          List available models\\n  plugin          Manage plugins (install, uninstall, list, enable, disable)\\n  plugins         Alias for plugin\\n  remote-control  Connect this machine to web/mobile Remote Control (start, status, stop)\\n  server          Manage the shared local CLI server (start, status, stop, restart, run)\\n  update          Update CLI\\n  usage           Show account quota usage\\n\""
+    },
+    "acp --help": {
+      "args": [
+        "acp",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched acp [flags]\n\nStart the Agent Client Protocol (ACP) stdio server\n\nFlags:\n  --add-dir                         Add a directory to the workspace (repeatable) (default [])\n  --agent                           Agent for the ACP session\n  --app-data-dir                    Path where application data is stored (default antigravity-cli)\n  --app_data_dir                    Path where application data is stored (default antigravity-cli)\n  --cli_dir_name                    Subdirectory under app_data_dir for CLI settings and logs\n  --cli_log_file                    Override ACP log file path\n  --cloud_code_endpoint             CCPA API URL (default https://daily-cloudcode-pa.googleapis.com)\n  --dangerously-skip-permissions    Auto-approve all tool permission requests\n  --disable-telemetry               If true, disable telemetry\n  --disable_telemetry               If true, disable telemetry\n  --gemini-dir                      Path where Gemini files are stored (default .gemini)\n  --gemini_dir                      Path where Gemini files are stored (default .gemini)\n  -h                                Show help\n  --help                            Show help\n  --ide-mcp-port                    Port for host IDE tools MCP server (requires 'nc' in $PATH) (default 0)\n  --ide_mcp_port                    Port for host IDE tools MCP server (requires 'nc' in $PATH) (default 0)\n  --include-default-customizations  Include default customizations (default true)\n  --is_google3_workspace            Whether running in Google environment\n  --is_google_internal              Deprecated: use is_google3_workspace\n  --log-file                        Override ACP log file path\n  --login                           Log in with Google interactively, then exit (ACP terminal auth)\n  --override_user_agent_name        Override user agent name for HTTP requests\n  --process-per-session             Serve each session from an isolated worker process\n  --sandbox                         Run in a sandbox with terminal restrictions enabled\n  --stdio                           Use stdio JSON-RPC transport (default)\n  --use_stubby_auth                 Use LOAS auth\n  --worker                          Serve a single session for an ACP front process (internal)\n",
+      "stderr_repr": "\"Usage: agy.patched acp [flags]\\n\\nStart the Agent Client Protocol (ACP) stdio server\\n\\nFlags:\\n  --add-dir                         Add a directory to the workspace (repeatable) (default [])\\n  --agent                           Agent for the ACP session\\n  --app-data-dir                    Path where application data is stored (default antigravity-cli)\\n  --app_data_dir                    Path where application data is stored (default antigravity-cli)\\n  --cli_dir_name                    Subdirectory under app_data_dir for CLI settings and logs\\n  --cli_log_file                    Override ACP log file path\\n  --cloud_code_endpoint             CCPA API URL (default https://daily-cloudcode-pa.googleapis.com)\\n  --dangerously-skip-permissions    Auto-approve all tool permission requests\\n  --disable-telemetry               If true, disable telemetry\\n  --disable_telemetry               If true, disable telemetry\\n  --gemini-dir                      Path where Gemini files are stored (default .gemini)\\n  --gemini_dir                      Path where Gemini files are stored (default .gemini)\\n  -h                                Show help\\n  --help                            Show help\\n  --ide-mcp-port                    Port for host IDE tools MCP server (requires 'nc' in $PATH) (default 0)\\n  --ide_mcp_port                    Port for host IDE tools MCP server (requires 'nc' in $PATH) (default 0)\\n  --include-default-customizations  Include default customizations (default true)\\n  --is_google3_workspace            Whether running in Google environment\\n  --is_google_internal              Deprecated: use is_google3_workspace\\n  --log-file                        Override ACP log file path\\n  --login                           Log in with Google interactively, then exit (ACP terminal auth)\\n  --override_user_agent_name        Override user agent name for HTTP requests\\n  --process-per-session             Serve each session from an isolated worker process\\n  --sandbox                         Run in a sandbox with terminal restrictions enabled\\n  --stdio                           Use stdio JSON-RPC transport (default)\\n  --use_stubby_auth                 Use LOAS auth\\n  --worker                          Serve a single session for an ACP front process (internal)\\n\""
+    },
+    "models --help": {
+      "args": [
+        "models",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched models [flags]\n\nList available models\n\nFlags:\n  -h      Show help\n  --help  Show help\n",
+      "stderr_repr": "'Usage: agy.patched models [flags]\\n\\nList available models\\n\\nFlags:\\n  -h      Show help\\n  --help  Show help\\n'"
+    },
+    "usage --help": {
+      "args": [
+        "usage",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched usage [flags]\n\nShow account quota usage\n\nFlags:\n  -h               Show help\n  --help           Show help\n  --json           Shorthand for --output-format json\n  --output-format  Output format (text, json, stream-json)\n",
+      "stderr_repr": "'Usage: agy.patched usage [flags]\\n\\nShow account quota usage\\n\\nFlags:\\n  -h               Show help\\n  --help           Show help\\n  --json           Shorthand for --output-format json\\n  --output-format  Output format (text, json, stream-json)\\n'"
+    },
+    "login --help": {
+      "args": [
+        "login",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched login [flags]\n\nSign in to your account\n\nFlags:\n  -h            Show help\n  --help        Show help\n  --no-browser  Print the sign-in URL and paste the authorization code instead of opening a browser\n  --status      Check current authentication status and exit (0 if signed in, 1 otherwise)\n",
+      "stderr_repr": "'Usage: agy.patched login [flags]\\n\\nSign in to your account\\n\\nFlags:\\n  -h            Show help\\n  --help        Show help\\n  --no-browser  Print the sign-in URL and paste the authorization code instead of opening a browser\\n  --status      Check current authentication status and exit (0 if signed in, 1 otherwise)\\n'"
+    },
+    "logout --help": {
+      "args": [
+        "logout",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched logout [flags]\n\nSign out and clear saved credentials\n\nFlags:\n  -h      Show help\n  --help  Show help\n",
+      "stderr_repr": "'Usage: agy.patched logout [flags]\\n\\nSign out and clear saved credentials\\n\\nFlags:\\n  -h      Show help\\n  --help  Show help\\n'"
+    },
+    "conversations --help": {
+      "args": [
+        "conversations",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched conversations <subcommand> [flags] [args]\n\nAvailable subcommands:\n  list     List saved conversations and disk usage\n  clean    Delete old or specific saved conversations\n  compact  Shrink idle conversations, keeping the originals as backups\n\nRun \"agy.patched conversations <subcommand> --help\" for flags and examples.\n",
+      "stderr_repr": "'Usage: agy.patched conversations <subcommand> [flags] [args]\\n\\nAvailable subcommands:\\n  list     List saved conversations and disk usage\\n  clean    Delete old or specific saved conversations\\n  compact  Shrink idle conversations, keeping the originals as backups\\n\\nRun \"agy.patched conversations <subcommand> --help\" for flags and examples.\\n'"
+    },
+    "conversations list --help": {
+      "args": [
+        "conversations",
+        "list",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched conversations list [flags]\n\nList saved conversations and disk usage\n\nFlags:\n  -h       Show help\n  --help   Show help\n  --limit  Maximum conversations to show (0 for all) (default 20)\n  --sort   Sort order: size or age (default size)\n",
+      "stderr_repr": "'Usage: agy.patched conversations list [flags]\\n\\nList saved conversations and disk usage\\n\\nFlags:\\n  -h       Show help\\n  --help   Show help\\n  --limit  Maximum conversations to show (0 for all) (default 20)\\n  --sort   Sort order: size or age (default size)\\n'"
+    },
+    "conversations compact --help": {
+      "args": [
+        "conversations",
+        "compact",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched conversations compact [flags] [id...]\n\nShrink idle conversations, keeping the originals as backups\n\nFlags:\n  --delete-backups  Delete pre-compact backups (all, or only the given IDs)\n  --dry-run         Preview matched conversations without modifying disk\n  -h                Show help\n  --help            Show help\n  --undo            Restore the given conversations from their pre-compact backups\n  -y                Short alias for --yes\n  --yes             Skip confirmation prompt\n",
+      "stderr_repr": "'Usage: agy.patched conversations compact [flags] [id...]\\n\\nShrink idle conversations, keeping the originals as backups\\n\\nFlags:\\n  --delete-backups  Delete pre-compact backups (all, or only the given IDs)\\n  --dry-run         Preview matched conversations without modifying disk\\n  -h                Show help\\n  --help            Show help\\n  --undo            Restore the given conversations from their pre-compact backups\\n  -y                Short alias for --yes\\n  --yes             Skip confirmation prompt\\n'"
+    },
+    "conversations clean --help": {
+      "args": [
+        "conversations",
+        "clean",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched conversations clean [flags] [id...]\n\nDelete old or specific saved conversations\n\nFlags:\n  --agent        Match root conversations (and their subagents) with the given agent name (comma-separated or repeatable; combine with --hidden to exclude visible custom-agent threads)\n  --dry-run      Preview matched conversations without modifying disk\n  -h             Show help\n  --help         Show help\n  --hidden       Match only root conversations hidden from the conversation list (and their subagents, e.g. workflow workers)\n  --keep-recent  Always keep the N most recently modified conversations (default 0)\n  --min-size     Match conversations at least this size (e.g. 50MB, 1GB)\n  --older-than   Match conversations unmodified for at least duration (e.g. 30d, 2w, 24h; filter-based clean defaults to 10m)\n  -y             Short alias for --yes\n  --yes          Skip confirmation prompt\n",
+      "stderr_repr": "'Usage: agy.patched conversations clean [flags] [id...]\\n\\nDelete old or specific saved conversations\\n\\nFlags:\\n  --agent        Match root conversations (and their subagents) with the given agent name (comma-separated or repeatable; combine with --hidden to exclude visible custom-agent threads)\\n  --dry-run      Preview matched conversations without modifying disk\\n  -h             Show help\\n  --help         Show help\\n  --hidden       Match only root conversations hidden from the conversation list (and their subagents, e.g. workflow workers)\\n  --keep-recent  Always keep the N most recently modified conversations (default 0)\\n  --min-size     Match conversations at least this size (e.g. 50MB, 1GB)\\n  --older-than   Match conversations unmodified for at least duration (e.g. 30d, 2w, 24h; filter-based clean defaults to 10m)\\n  -y             Short alias for --yes\\n  --yes          Skip confirmation prompt\\n'"
+    },
+    "plugin --help": {
+      "args": [
+        "plugin",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched plugin <command> [arguments]\n\nCommands:\n  list [--json]          List installed plugins\n  import [source]        Import plugins from gemini or claude\n  install <target>       Install a plugin (supports plugin[@marketplace])\n  uninstall <name>[@<marketplace>]\n                         Uninstall a plugin\n  enable <name>[@<marketplace>]\n                         Enable a plugin\n  disable <name>[@<marketplace>]\n                         Disable a plugin\n  validate [target] [--strict] [--json]\n                         Check a plugin's manifest and files: a directory,\n                         a .zip, a URL, or the plugins of a marketplace.json\n                         (see validate --help)\n  help                   Show this help\n",
+      "stderr_repr": "\"Usage: agy.patched plugin <command> [arguments]\\n\\nCommands:\\n  list [--json]          List installed plugins\\n  import [source]        Import plugins from gemini or claude\\n  install <target>       Install a plugin (supports plugin[@marketplace])\\n  uninstall <name>[@<marketplace>]\\n                         Uninstall a plugin\\n  enable <name>[@<marketplace>]\\n                         Enable a plugin\\n  disable <name>[@<marketplace>]\\n                         Disable a plugin\\n  validate [target] [--strict] [--json]\\n                         Check a plugin's manifest and files: a directory,\\n                         a .zip, a URL, or the plugins of a marketplace.json\\n                         (see validate --help)\\n  help                   Show this help\\n\""
+    },
+    "plugin list --help": {
+      "args": [
+        "plugin",
+        "list",
+        "--help"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: unknown list option \"--help\": only --json is supported\n",
+      "stderr_repr": "'Error: unknown list option \"--help\": only --json is supported\\n'"
+    },
+    "plugin validate --help": {
+      "args": [
+        "plugin",
+        "validate",
+        "--help"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched plugin validate [target] [--strict] [--json]\n\nChecks a plugin the way the plugin loader reads it, and reports the files and\nfields that the loader skips or ignores.\n\nArguments:\n  target      One of (default: the current directory):\n              - a plugin directory, or its plugin.json\n              - a .zip of a plugin, as a file or an https URL\n              - a github.com repository URL; for a plugin in a subfolder,\n                https://github.com/<owner>/<repo>/tree/<branch>/<path>\n              - a marketplace.json, as a file or an https URL, to check\n                every plugin the catalog lists\n              A zip or a repository is fetched to a temporary folder and only\n              read: nothing in it is installed or run.\n\nFlags:\n  --strict    Also fail on warnings\n  --json      Print the report as JSON\n  -h, --help  Show this help\n\nEach finding is an error (the loader skips a file or the plugin, or an item\ncan never work), a warning (a field or file is ignored or falls back to a\ndefault, or the plugin marketplace in Antigravity can't build or list the\nplugin) or a note (how the plugin loads). Exits non-zero if there are errors,\nor warnings with --strict.\n",
+      "stderr_repr": "\"Usage: agy.patched plugin validate [target] [--strict] [--json]\\n\\nChecks a plugin the way the plugin loader reads it, and reports the files and\\nfields that the loader skips or ignores.\\n\\nArguments:\\n  target      One of (default: the current directory):\\n              - a plugin directory, or its plugin.json\\n              - a .zip of a plugin, as a file or an https URL\\n              - a github.com repository URL; for a plugin in a subfolder,\\n                https://github.com/<owner>/<repo>/tree/<branch>/<path>\\n              - a marketplace.json, as a file or an https URL, to check\\n                every plugin the catalog lists\\n              A zip or a repository is fetched to a temporary folder and only\\n              read: nothing in it is installed or run.\\n\\nFlags:\\n  --strict    Also fail on warnings\\n  --json      Print the report as JSON\\n  -h, --help  Show this help\\n\\nEach finding is an error (the loader skips a file or the plugin, or an item\\ncan never work), a warning (a field or file is ignored or falls back to a\\ndefault, or the plugin marketplace in Antigravity can't build or list the\\nplugin) or a note (how the plugin loads). Exits non-zero if there are errors,\\nor warnings with --strict.\\n\""
+    },
+    "plugin install --help": {
+      "args": [
+        "plugin",
+        "install",
+        "--help"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: install target must be a directory: --help\n",
+      "stderr_repr": "'Error: install target must be a directory: --help\\n'"
+    },
+    "plugin enable --help": {
+      "args": [
+        "plugin",
+        "enable",
+        "--help"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: plugin \"--help\" not found or invalid\n",
+      "stderr_repr": "'Error: plugin \"--help\" not found or invalid\\n'"
+    },
+    "plugin disable --help": {
+      "args": [
+        "plugin",
+        "disable",
+        "--help"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: plugin \"--help\" not found or invalid\n",
+      "stderr_repr": "'Error: plugin \"--help\" not found or invalid\\n'"
+    },
+    "plugin uninstall --help": {
+      "args": [
+        "plugin",
+        "uninstall",
+        "--help"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: error uninstalling plugin: plugin \"--help\" is not installed\n",
+      "stderr_repr": "'Error: error uninstalling plugin: plugin \"--help\" is not installed\\n'"
+    }
+  }
+}

@@ -4037,6 +4037,24 @@
     </div>
   </section>
 
+  <!-- Escalated Permission Confirmation Bottom Sheet (v1.10.0) -->
+  <section class="bottom-sheet" id="permissionEscalationSheet" style="z-index:1250;padding-bottom:calc(16px + env(safe-area-inset-bottom, 0px));" aria-hidden="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">
+      <span id="permSheetTitle" style="display:flex;align-items:center;gap:8px;">Approval Required</span>
+      <button class="icon-btn" id="btnClosePermSheet" style="width:44px;height:44px;min-width:44px;touch-action:manipulation;" title="Deny &amp; Close">
+        <svg class="fa-icon" viewBox="0 0 384 512" aria-hidden="true" focusable="false"><path fill="currentColor" d="M342.6 150.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L192 210.7 86.6 105.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L146.7 256 41.4 361.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L192 301.3 297.4 406.6c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L237.3 256 342.6 150.6z"/></svg>
+      </button>
+    </div>
+    <div style="padding:0 16px 12px;max-height:55vh;overflow-y:auto;">
+      <div id="permSheetReason" style="font-size:12.5px;color:#fbbf24;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.28);border-radius:8px;padding:8px 10px;margin-bottom:10px;line-height:1.35;"></div>
+      <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Tool: <strong id="permSheetTool" style="color:var(--text-primary);font-family:var(--font-mono);"></strong></div>
+      <pre id="permSheetTarget" style="margin:0 0 10px;padding:10px;background:var(--bg-card,#0f172a);border:1px solid var(--border-subtle);border-radius:8px;font-family:var(--font-mono);font-size:12px;color:var(--text-primary);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow-y:auto;"></pre>
+      <div id="permSheetDiffs" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+    <div id="permSheetActions" style="display:flex;flex-wrap:wrap;gap:8px;padding:8px 16px 4px;border-top:1px solid var(--border-subtle);"></div>
+  </section>
+
   <!-- Background Tasks Bottom Sheet (ARGON-18-04) -->
   <section class="bottom-sheet" id="bgTaskActionSheet">
     <div class="sheet-handle"></div>
@@ -4969,7 +4987,8 @@
             <label style="font-size:11px;color:var(--text-secondary);">Scope:</label>
             <select id="selectSkillScope" class="search-input" style="height:38px;padding:4px 8px;">
               <option value="global">Global (~/.gemini/config/skills/)</option>
-              <option value="workspace">Workspace (.gemini/skills/)</option>
+              <option value="global_agents">Cross-Tool (~/.agents/skills/)</option>
+              <option value="workspace">Workspace (.agents/skills/)</option>
             </select>
           </div>
           <div style="flex:1;">
@@ -5365,7 +5384,10 @@
         activePreviewRequestId: null,
         model: localStorage.getItem('agy_user_model') || 'gemini-3.8-flash',
         mode: 'default',
-        effort: localStorage.getItem('agy_user_effort') || 'high',
+        effort: localStorage.getItem('agy_user_effort') || null,
+        modelEfforts: {},
+        pendingPermissions: [],
+        pendingSkillEditPath: null,
         workspace: '~/workspace',
         defaultWorkspace: '',
         folderPickerMode: 'session',
@@ -5374,7 +5396,7 @@
         folderParentPath: null,
         models: [],
         modes: ['default', 'accept-edits', 'plan'],
-        efforts: ['low', 'medium', 'high'],
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
         sessions: [],
         sessionBuffers: new Map(), // cid -> SessionVirtualState
         activeTurns: new Map(), // turn_id -> DOM references & raw buffers
@@ -6479,13 +6501,13 @@
         }
 
         if (name === 'view_file' || name === 'read_file') {
-          const path = args.AbsolutePath || args.TargetFile || args.path || args.file || '';
+          const path = args.Path || args.AbsolutePath || args.TargetFile || args.path || args.file || '';
           const base = path ? path.split('/').filter(Boolean).pop() : '';
           return base ? `Viewing ${base}` : 'Viewing file...';
         }
 
         if (name === 'replace_file_content' || name === 'write_to_file' || name === 'edit_file') {
-          const path = args.TargetFile || args.AbsolutePath || args.path || args.file || '';
+          const path = args.Path || args.TargetFile || args.AbsolutePath || args.path || args.file || '';
           const base = path ? path.split('/').filter(Boolean).pop() : '';
           return base ? `Editing ${base}` : 'Editing file...';
         }
@@ -6773,11 +6795,22 @@
         }
       }
 
+      function formatEffortLabel(ef) {
+        if (!ef) return 'Default';
+        const low = String(ef).toLowerCase();
+        if (low === 'xhigh') return 'XHigh';
+        if (low === 'max') return 'Max';
+        return low.charAt(0).toUpperCase() + low.slice(1);
+      }
+
       function updateConfigPills(cfg) {
         if (!cfg) return;
         if (cfg.models) state.models = cfg.models;
         if (cfg.modes) state.modes = cfg.modes;
         if (cfg.efforts) state.efforts = cfg.efforts;
+        if (cfg.model_efforts && typeof cfg.model_efforts === 'object') {
+          state.modelEfforts = { ...state.modelEfforts, ...cfg.model_efforts };
+        }
         if ('conversation_id' in cfg && cfg.conversation_id !== undefined) {
           if (!state.isExplicitDraft || cfg.force_switch) {
             state.conversationId = cfg.conversation_id;
@@ -6787,10 +6820,13 @@
           state.model = cfg.model;
           try { localStorage.setItem('agy_user_model', cfg.model); } catch (e) {}
         }
-        if (cfg.effort) {
-          state.effort = cfg.effort;
-          try { localStorage.setItem('agy_user_effort', cfg.effort); } catch (e) {}
-          if (labelEffort) labelEffort.textContent = cfg.effort;
+        if ('effort' in cfg) {
+          state.effort = cfg.effort || null;
+          try {
+            if (state.effort) localStorage.setItem('agy_user_effort', state.effort);
+            else localStorage.removeItem('agy_user_effort');
+          } catch (e) {}
+          if (labelEffort) labelEffort.textContent = formatEffortLabel(state.effort);
         }
         if (labelModel && state.model) {
           const activeBaseId = state.model.replace(/-(low|medium|high|xhigh|max)$/i, '');
@@ -6798,7 +6834,7 @@
           const supported = currentMeta ? (currentMeta.supported_efforts || []) : [];
           let cleanName = activeBaseId.replace(/^gemini-/, '').replace(/^claude-/, '').replace(/^gpt-/, '');
           if (supported.length > 0 && state.effort && supported.includes(state.effort)) {
-            labelModel.textContent = `${cleanName} · ${state.effort}`;
+            labelModel.textContent = `${cleanName} · ${formatEffortLabel(state.effort)}`;
           } else {
             labelModel.textContent = cleanName;
           }
@@ -7790,6 +7826,14 @@
             }
             break;
           }
+
+          case 'permission_request':
+            handlePermissionRequest(msg);
+            break;
+
+          case 'permission_dismissed':
+            handlePermissionDismissed(msg);
+            break;
 
           case 'open_external_url':
             openExternalUrl(msg.url);
@@ -8792,13 +8836,118 @@
         actionBackdrop.classList.add('open');
       }
 
+      function handlePermissionRequest(msg) {
+        if (!msg || !msg.request_id) return;
+        const idx = state.pendingPermissions.findIndex(p => p.request_id === msg.request_id);
+        if (idx >= 0) state.pendingPermissions[idx] = msg;
+        else state.pendingPermissions.push(msg);
+        renderActivePermissionSheet();
+      }
+
+      function handlePermissionDismissed(msg) {
+        if (!msg || !msg.request_id) return;
+        state.pendingPermissions = state.pendingPermissions.filter(p => p.request_id !== msg.request_id);
+        renderActivePermissionSheet();
+      }
+
+      function submitPermissionResponse(requestId, optionId) {
+        if (!requestId) return;
+        sendWs({
+          type: 'permission_response',
+          request_id: requestId,
+          option_id: optionId || null,
+        });
+        state.pendingPermissions = state.pendingPermissions.filter(p => p.request_id !== requestId);
+        renderActivePermissionSheet();
+      }
+
+      function renderActivePermissionSheet() {
+        const sheet = document.getElementById('permissionEscalationSheet');
+        if (!sheet) return;
+        const active = state.pendingPermissions[0];
+        if (!active) {
+          sheet.classList.remove('open');
+          sheet.setAttribute('aria-hidden', 'true');
+          sheet.dataset.requestId = '';
+          const otherOpen = document.querySelectorAll('.bottom-sheet.open').length > 0;
+          if (!otherOpen && actionBackdrop) actionBackdrop.classList.remove('open');
+          return;
+        }
+        sheet.dataset.requestId = active.request_id;
+        const titleEl = document.getElementById('permSheetTitle');
+        const reasonEl = document.getElementById('permSheetReason');
+        const toolEl = document.getElementById('permSheetTool');
+        const targetEl = document.getElementById('permSheetTarget');
+        const diffsEl = document.getElementById('permSheetDiffs');
+        const actionsEl = document.getElementById('permSheetActions');
+        const closeBtn = document.getElementById('btnClosePermSheet');
+
+        if (titleEl) titleEl.textContent = 'Approval Required';
+        if (reasonEl) reasonEl.textContent = active.reason || 'Escalated tool action requires confirmation.';
+        if (toolEl) toolEl.textContent = active.tool_name || 'tool';
+        if (targetEl) targetEl.textContent = active.target_display || '';
+
+        if (diffsEl) {
+          const diffs = Array.isArray(active.diffs) ? active.diffs : [];
+          diffsEl.innerHTML = diffs.map((d, i) => `
+            <details style="border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden;background:var(--bg-card,#0f172a);" ${i === 0 ? 'open' : ''}>
+              <summary style="padding:8px 10px;min-height:44px;display:flex;align-items:center;font-size:12px;font-family:var(--font-mono);color:var(--text-secondary);cursor:pointer;touch-action:manipulation;">${escapeHtml(d.path || `Edit ${i + 1}`)}</summary>
+              <pre style="margin:0;padding:8px 10px;font-size:11.5px;font-family:var(--font-mono);background:rgba(239,68,68,0.12);color:#fca5a5;white-space:pre-wrap;word-break:break-word;">- ${escapeHtml(d.old_text || '')}</pre>
+              <pre style="margin:0;padding:8px 10px;font-size:11.5px;font-family:var(--font-mono);background:rgba(34,197,94,0.12);color:#86efac;white-space:pre-wrap;word-break:break-word;">+ ${escapeHtml(d.new_text || '')}</pre>
+            </details>
+          `).join('');
+        }
+
+        if (actionsEl) {
+          const opts = Array.isArray(active.options) && active.options.length > 0
+            ? active.options
+            : [{ optionId: '', name: 'Deny', kind: 'reject_once' }];
+          let answered = false;
+          actionsEl.innerHTML = '';
+          opts.forEach(opt => {
+            const btn = document.createElement('button');
+            const kind = (opt.kind || '').toLowerCase();
+            const isReject = kind.startsWith('reject');
+            const isAllowOnce = kind === 'allow_once';
+            btn.type = 'button';
+            btn.textContent = opt.name || opt.optionId || 'Select';
+            btn.style.cssText = 'flex:1 1 120px;min-height:44px;padding:10px 12px;border-radius:10px;font-weight:600;font-size:13.5px;cursor:pointer;touch-action:manipulation;border:1px solid var(--border-subtle);' +
+              (isReject
+                ? 'background:rgba(239,68,68,0.16);color:#fca5a5;border-color:rgba(239,68,68,0.35);'
+                : isAllowOnce
+                  ? 'background:var(--accent-primary,#6366f1);color:#fff;border-color:transparent;'
+                  : 'background:var(--surface-elevated,#1e293b);color:var(--text-primary);');
+            const fire = (ev) => {
+              if (ev && ev.type === 'touchend') ev.preventDefault();
+              if (answered) return;
+              answered = true;
+              submitPermissionResponse(active.request_id, isReject && !opt.optionId ? null : opt.optionId);
+            };
+            btn.addEventListener('click', fire);
+            btn.addEventListener('touchend', fire);
+            actionsEl.appendChild(btn);
+          });
+        }
+
+        if (closeBtn) {
+          closeBtn.onclick = () => submitPermissionResponse(active.request_id, null);
+        }
+
+        sheet.classList.add('open');
+        sheet.setAttribute('aria-hidden', 'false');
+        if (actionBackdrop) actionBackdrop.classList.add('open');
+      }
+
       function closeActionSheets() {
         sessionActionSheet.classList.remove('open');
         bubbleActionSheet.classList.remove('open');
         const bgTaskSheet = document.getElementById('bgTaskActionSheet');
         if (bgTaskSheet) bgTaskSheet.classList.remove('open');
         if (typeof closeBgTaskActionSheet === 'function') closeBgTaskActionSheet();
-        actionBackdrop.classList.remove('open');
+        const permSheet = document.getElementById('permissionEscalationSheet');
+        if (!permSheet || !permSheet.classList.contains('open')) {
+          actionBackdrop.classList.remove('open');
+        }
         targetBubbleInfo = null;
       }
 
@@ -9235,8 +9384,9 @@
       function formatRelativeTime(isoStr) {
         if (!isoStr) return '';
         const d = new Date(isoStr.replace(' ', 'T'));
-        if (isNaN(d.getTime())) return isoStr.slice(0, 10);
+        if (isNaN(d.getTime()) || d.getUTCFullYear() < 2000) return '';
         const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
+        if (diffSec < 0) return '';
         if (diffSec < 60) return 'just now';
         if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
         if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
@@ -9505,12 +9655,12 @@
 
         const activeBaseId = (state.model || '').replace(/-(low|medium|high|xhigh|max)$/i, '');
         const currentModel = (state.models || []).find(m => m.id === activeBaseId) || (state.models && state.models[0]);
-        const supportedEfforts = currentModel ? (currentModel.supported_efforts || []) : ['low', 'medium', 'high'];
+        const supportedEfforts = currentModel ? (currentModel.supported_efforts || []) : ['low', 'medium', 'high', 'xhigh', 'max'];
         const hasEffortSupport = supportedEfforts.length > 0;
         const displayEfforts = ['low', 'medium', 'high', ...supportedEfforts.filter(e => !['low', 'medium', 'high'].includes(e))];
 
-        let effortValDisplay = hasEffortSupport 
-          ? escapeHtml((state.effort || 'high').toUpperCase()) 
+        let effortValDisplay = hasEffortSupport
+          ? escapeHtml(state.effort ? formatEffortLabel(state.effort).toUpperCase() : 'DEFAULT')
           : '<span style="color:var(--text-muted);font-size:11px;font-weight:500;">UNSUPPORTED</span>';
 
         let effortHtml = `
@@ -9527,7 +9677,7 @@
                   <button class="sheet-effort-btn ${isActive ? 'active' : ''} ${!isSupported ? 'disabled' : ''}" 
                           data-effort="${ef}" 
                           ${!isSupported ? 'disabled' : ''}>
-                    ${ef.charAt(0).toUpperCase() + ef.slice(1)}
+                    ${escapeHtml(formatEffortLabel(ef))}
                   </button>
                 `;
               }).join('')}
@@ -9626,6 +9776,7 @@
             e.stopPropagation();
             const ef = btn.getAttribute('data-effort');
             state.effort = ef;
+            if (activeBaseId) state.modelEfforts[activeBaseId] = ef;
             updateConfigPills({ model: state.model, effort: state.effort });
             sendWs({ type: 'update_config', model: state.model, effort: state.effort });
             openModelSheet();
@@ -9638,10 +9789,11 @@
             const targetModel = (state.models || []).find(m => m.id === chosen);
             state.model = chosen;
 
+            const savedEf = (state.modelEfforts && state.modelEfforts[chosen]) || null;
             if (targetModel && targetModel.supported_efforts && targetModel.supported_efforts.length > 0) {
-              if (!targetModel.supported_efforts.includes(state.effort)) {
-                state.effort = targetModel.default_effort || targetModel.supported_efforts[0];
-              }
+              state.effort = (savedEf && targetModel.supported_efforts.includes(savedEf)) ? savedEf : null;
+            } else {
+              state.effort = null;
             }
 
             updateConfigPills({ model: chosen, effort: state.effort });
@@ -10514,6 +10666,7 @@
       if (btnManualSkillFallback) {
         btnManualSkillFallback.addEventListener('click', () => {
           closeSkillSheet();
+          state.pendingSkillEditPath = null;
           if (modalSkillEdit) {
             modalSkillEdit.style.display = 'flex';
             if (inputSkillFolderName) inputSkillFolderName.value = '';
@@ -10576,6 +10729,7 @@
 
       const closeSkillEditModal = () => {
         if (modalSkillEdit) modalSkillEdit.style.display = 'none';
+        state.pendingSkillEditPath = null;
       };
       if (btnCloseSkillEdit) btnCloseSkillEdit.addEventListener('click', closeSkillEditModal);
       if (btnCancelSkillEdit) btnCancelSkillEdit.addEventListener('click', closeSkillEditModal);
@@ -10594,6 +10748,7 @@
             name: folderName,
             folder_name: folderName,
             scope: scope,
+            path: state.pendingSkillEditPath || undefined,
             content: contentVal
           });
           closeSkillEditModal();
@@ -10632,9 +10787,16 @@
           if (sScope === 'workspace') badgeClass = 'badge-workspace';
           if (isBuiltin) badgeClass = 'badge-builtin';
 
+          const sourceBadgeHtml = (s.source && s.source === '~/.agents/skills')
+            ? ` <span class="card-badge badge-global" style="opacity:0.85;">${escapeHtml(s.source)}</span>`
+            : '';
+          const verBadgeHtml = s.version
+            ? ` <span class="card-badge badge-builtin">${escapeHtml(s.version)}</span>`
+            : '';
+
           card.innerHTML = `
             <div class="card-top-row">
-              <div class="card-main-title">${escapeHtml(s.name)} <span class="card-badge ${badgeClass}">${escapeHtml(isBuiltin ? 'builtin' : s.scope)}</span></div>
+              <div class="card-main-title">${escapeHtml(s.name)} <span class="card-badge ${badgeClass}">${escapeHtml(isBuiltin ? 'builtin' : s.scope)}</span>${sourceBadgeHtml}${verBadgeHtml}</div>
             </div>
             <div class="card-meta-text" style="color:var(--text-secondary);font-family:var(--font-sans);font-size:12px;line-height:1.4;">${escapeHtml(s.description || 'No description provided')}</div>
             <div class="card-actions-row">
@@ -10662,8 +10824,9 @@
           const btnEdit = card.querySelector('[data-action="edit"]');
           if (btnEdit) {
             btnEdit.addEventListener('click', () => {
-              state.pendingSkillEditScope = sScope === 'workspace' ? 'workspace' : 'global';
+              state.pendingSkillEditScope = sScope === 'workspace' ? 'workspace' : (s.source === '~/.agents/skills' ? 'global_agents' : 'global');
               state.pendingSkillEditFolder = s.folder_name || s.name;
+              state.pendingSkillEditPath = s.path || null;
               sendWs({ type: 'get_skill', path: s.path, name: s.name, for_edit: true });
             });
           }
@@ -13469,6 +13632,13 @@
         const qModal = document.getElementById('modalAskQuestion');
         if (qModal && qModal.style.display !== 'none' && qModal.style.display !== '') {
           submitQuestionResponse({ skipped: true });
+          return true;
+        }
+
+        // 0a. Intercept active escalated permission sheet (v1.10.0: Fail closed on Back)
+        const pSheet = document.getElementById('permissionEscalationSheet');
+        if (pSheet && pSheet.classList.contains('open')) {
+          submitPermissionResponse(pSheet.dataset.requestId || '', null);
           return true;
         }
 

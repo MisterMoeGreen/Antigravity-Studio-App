@@ -1,0 +1,426 @@
+{
+  "unauthenticated": {
+    "login_status": {
+      "args": [
+        "login",
+        "--status"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: not signed in; run 'agy.patched login' to sign in\n",
+      "stderr_repr": "\"Error: not signed in; run 'agy.patched login' to sign in\\n\""
+    },
+    "usage_json": {
+      "args": [
+        "usage",
+        "--json"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n",
+      "stderr_repr": "'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\\n'"
+    },
+    "login_no_browser_pipe": {
+      "mode": "pipe",
+      "timed_out_or_killed": false,
+      "returncode": 1,
+      "stdout": "Open this URL in a browser to sign in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=%3CREDACTED_CLIENT_ID%3E&code_challenge=%3CREDACTED_CODE_CHALLENGE%3E&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=%3CREDACTED_STATE%3E\n\nPaste the authorization code (or full callback URL) and press enter:\n",
+      "stdout_repr": "'Open this URL in a browser to sign in with Google:\\n\\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=%3CREDACTED_CLIENT_ID%3E&code_challenge=%3CREDACTED_CODE_CHALLENGE%3E&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=%3CREDACTED_STATE%3E the authorization code (or full callback URL) and press enter:\\n'",
+      "stderr": "Error: login cancelled\n",
+      "stderr_repr": "'Error: login cancelled\\n'",
+      "elapsed_sec": 0.92,
+      "created_files": [
+        ".gemini/",
+        ".gemini/antigravity-cli/",
+        ".gemini/antigravity-cli/brain/",
+        ".gemini/antigravity-cli/builtin/",
+        ".gemini/antigravity-cli/builtin/.checksum (145B)",
+        ".gemini/antigravity-cli/builtin/.manifest (1987B)",
+        ".gemini/antigravity-cli/builtin/contrib/",
+        ".gemini/antigravity-cli/builtin/contrib/keep.txt (0B)",
+        ".gemini/antigravity-cli/builtin/keep.txt (0B)",
+        ".gemini/antigravity-cli/builtin/plugins/",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/README.md (15B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/assets/",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/assets/logo.svg (9427B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/plugin.json (131B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/README.md (25714B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/app.js (162255B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/board_cache.mjs (35598B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/channels.mjs (10421B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/gif.js (17527B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/hive.css (45076B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/hive.js (114471B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/index.html (17578B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/main.mjs (78916B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/narrator_bootstrap.js (6593B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/package.json (117B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/sidecar.json (686B)",
+        ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/styles.css (44366B)",
+        ".gemini/antigravity-cli/builtin/skills/",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/SKILL.md (5598B)",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/hooks.md (20073B)",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/json_configs.md (5704B)",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/mcp_servers.md (4260B)",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/plugins.md (4714B)",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/rules.md (1849B)",
+        ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/skills.md (2650B)",
+        ".gemini/antigravity-cli/builtin/skills/antigravity_guide/",
+        ".gemini/antigravity-cli/builtin/skills/antigravity_guide/SKILL.md (10097B)",
+        ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/",
+        ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/app.md (6331B)",
+        ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/cli.md (2717B)",
+        ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/ide.md (3980B)",
+        ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/plans-and-billing.md (14183B)",
+        ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/sdk.md (3427B)",
+        ".gemini/antigravity-cli/builtin/skills/automation/",
+        ".gemini/antigravity-cli/builtin/skills/automation/SKILL.md (32835B)",
+        ".gemini/antigravity-cli/builtin/skills/automation/references/",
+        ".gemini/antigravity-cli/builtin/skills/automation/references/verifying_delivery.md (14027B)",
+        ".gemini/antigravity-cli/builtin/skills/conversations/",
+        ".gemini/antigravity-cli/builtin/skills/conversations/SKILL.md (7559B)",
+        ".gemini/antigravity-cli/builtin/skills/document_deliverables/",
+        ".gemini/antigravity-cli/builtin/skills/document_deliverables/SKILL.md (575B)",
+        ".gemini/antigravity-cli/builtin/skills/generative_ui/",
+        ".gemini/antigravity-cli/builtin/skills/generative_ui/SKILL.md (7999B)",
+        ".gemini/antigravity-cli/builtin/skills/mcp-app-development/",
+        ".gemini/antigravity-cli/builtin/skills/mcp-app-development/SKILL.md (15120B)",
+        ".gemini/antigravity-cli/builtin/skills/memory/",
+        ".gemini/antigravity-cli/builtin/skills/memory/SKILL.md (427B)",
+        ".gemini/antigravity-cli/builtin/skills/migrate-agent-settings/",
+        ".gemini/antigravity-cli/builtin/skills/migrate-agent-settings/SKILL.md (10447B)",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm/",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md (20243B)",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm/logo.svg (9427B)",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm_coordination/",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md (20442B)",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm_coordination/logo.svg (9427B)",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm_sizing/",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm_sizing/SKILL.md (20798B)",
+        ".gemini/antigravity-cli/builtin/skills/native_swarm_sizing/logo.svg (9427B)",
+        ".gemini/antigravity-cli/builtin/skills/permissioned-github/",
+        ".gemini/antigravity-cli/builtin/skills/permissioned-github/SKILL.md (8293B)",
+        ".gemini/antigravity-cli/builtin/skills/plugin/",
+        ".gemini/antigravity-cli/builtin/skills/plugin/SKILL.md (22372B)",
+        ".gemini/antigravity-cli/builtin/skills/run-workflow/",
+        ".gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md (14137B)",
+        ".gemini/antigravity-cli/builtin/skills/swarm_monitor/",
+        ".gemini/antigravity-cli/builtin/skills/swarm_monitor/SKILL.md (5861B)",
+        ".gemini/antigravity-cli/builtin/skills/swarm_narrator/",
+        ".gemini/antigravity-cli/builtin/skills/swarm_narrator/SKILL.md (11674B)",
+        ".gemini/antigravity-cli/builtin/skills/swarm_pane/",
+        ".gemini/antigravity-cli/builtin/skills/swarm_pane/SKILL.md (2066B)",
+        ".gemini/antigravity-cli/builtin/skills/theme/",
+        ".gemini/antigravity-cli/builtin/skills/theme/SKILL.md (7511B)",
+        ".gemini/antigravity-cli/builtin/skills/ui-plugin-navigation/",
+        ".gemini/antigravity-cli/builtin/skills/ui-plugin-navigation/SKILL.md (3753B)",
+        ".gemini/antigravity-cli/cache/",
+        ".gemini/antigravity-cli/cache/default_project_id.txt (19B)",
+        ".gemini/antigravity-cli/cli.log (11988B)",
+        ".gemini/antigravity-cli/conversation_summaries.db (45056B)",
+        ".gemini/antigravity-cli/conversations/",
+        ".gemini/antigravity-cli/crashes/",
+        ".gemini/antigravity-cli/installation_id (36B)",
+        ".gemini/antigravity-cli/jetski_state.pbtxt (565B)",
+        ".gemini/antigravity-cli/log/",
+        ".gemini/antigravity-cli/log/cli-20261231_123246.log (11988B)",
+        ".gemini/antigravity-cli/media_cas/",
+        "...(truncated)"
+      ]
+    },
+    "login_no_browser_pty": {
+      "mode": "pty",
+      "timed_out_or_killed": false,
+      "returncode": 1,
+      "output": "Open this URL in a browser to sign in with Google:\r\n\r\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=%3CREDACTED_CLIENT_ID%3E&code_challenge=%3CREDACTED_CODE_CHALLENGE%3E&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=%3CREDACTED_STATE%3E\r\n\r\nPaste the authorization code (or full callback URL) and press enter:\r\nError: login cancelled\r\n",
+      "output_repr": "'Open this URL in a browser to sign in with Google:\\r\\n\\r\\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=%3CREDACTED_CLIENT_ID%3E&code_challenge=%3CREDACTED_CODE_CHALLENGE%3E&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fflexible-api&state=%3CREDACTED_STATE%3E the authorization code (or full callback URL) and press enter:\\r\\nError: login cancelled\\r\\n'",
+      "elapsed_sec": 0.86,
+      "created_files": [
+        ".gemini/",
+        ".gemini/antigravity-cli/"
+      ]
+    },
+    "logout_dummy_token": {
+      "args": [
+        "logout"
+      ],
+      "returncode": 0,
+      "stdout": "Signed out.\n",
+      "stdout_repr": "'Signed out.\\n'",
+      "stderr": "",
+      "stderr_repr": "''",
+      "token_file_deleted": true,
+      "remaining_files": [
+        ".gemini/",
+        ".gemini/antigravity-cli/"
+      ]
+    }
+  },
+  "authenticated": {
+    "login_status": {
+      "args": [
+        "login",
+        "--status"
+      ],
+      "returncode": 0,
+      "stdout": "Signed in as <REDACTED_EMAIL> (Google OAuth).\n",
+      "stdout_repr": "'Signed in as <REDACTED_EMAIL> (Google OAuth).\\n'",
+      "stderr": "",
+      "stderr_repr": "''"
+    },
+    "usage_json": {
+      "args": [
+        "usage",
+        "--json"
+      ],
+      "returncode": 0,
+      "stdout": "{\"conversation_id\":\"\",\"status\":\"SUCCESS\",\"response\":\"Gemini Models\\tWeekly Limit Remaining\\t92%\\t2027-01-05T13:16:22Z\\nGemini Models\\tFive Hour Limit Remaining\\t68%\\t2026-12-31T15:33:34Z\\nClaude and GPT models\\tWeekly Limit Remaining\\t100%\\t\\nClaude and GPT models\\tFive Hour Limit Remaining\\t100%\\t\\n\",\"duration_seconds\":0,\"num_turns\":0,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0},\"command\":{\"name\":\"usage\",\"data\":{\"description\":\"Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.\",\"groups\":[{\"name\":\"Gemini Models\",\"description\":\"Models within this group: Gemini Neon, Gemini Carbon, Gemini Helium, Gemini Hydrogen, Orchestrator (Neon), Orchestrator (Carbon)\",\"buckets\":[{\"id\":\"gemini-weekly\",\"name\":\"Weekly Limit Remaining\",\"description\":\"You have used some of your weekly limit, it will fully refresh in 5 days.\",\"window\":\"weekly\",\"remaining_fraction\":0.91866934,\"reset_time\":\"2027-01-05T13:16:22Z\"},{\"id\":\"gemini-5h\",\"name\":\"Five Hour Limit Remaining\",\"description\":\"You have used some of your 5-hour limit, it will fully refresh in 3 hours.\",\"window\":\"5h\",\"remaining_fraction\":0.6796179,\"reset_time\":\"2026-12-31T15:33:34Z\"}]},{\"name\":\"Claude and GPT models\",\"description\":\"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5\",\"buckets\":[{\"id\":\"3p-weekly\",\"name\":\"Weekly Limit Remaining\",\"window\":\"weekly\",\"remaining_fraction\":1},{\"id\":\"3p-5h\",\"name\":\"Five Hour Limit Remaining\",\"window\":\"5h\",\"remaining_fraction\":1}]}]}}}\n",
+      "stdout_repr": "'{\"conversation_id\":\"\",\"status\":\"SUCCESS\",\"response\":\"Gemini Models\\\\tWeekly Limit Remaining\\\\t92%\\\\t2027-01-05T13:16:22Z\\\\nGemini Models\\\\tFive Hour Limit Remaining\\\\t68%\\\\t2026-12-31T15:33:34Z\\\\nClaude and GPT models\\\\tWeekly Limit Remaining\\\\t100%\\\\t\\\\nClaude and GPT models\\\\tFive Hour Limit Remaining\\\\t100%\\\\t\\\\n\",\"duration_seconds\":0,\"num_turns\":0,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0},\"command\":{\"name\":\"usage\",\"data\":{\"description\":\"Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.\",\"groups\":[{\"name\":\"Gemini Models\",\"description\":\"Models within this group: Gemini Neon, Gemini Carbon, Gemini Helium, Gemini Hydrogen, Orchestrator (Neon), Orchestrator (Carbon)\",\"buckets\":[{\"id\":\"gemini-weekly\",\"name\":\"Weekly Limit Remaining\",\"description\":\"You have used some of your weekly limit, it will fully refresh in 5 days.\",\"window\":\"weekly\",\"remaining_fraction\":0.91866934,\"reset_time\":\"2027-01-05T13:16:22Z\"},{\"id\":\"gemini-5h\",\"name\":\"Five Hour Limit Remaining\",\"description\":\"You have used some of your 5-hour limit, it will fully refresh in 3 hours.\",\"window\":\"5h\",\"remaining_fraction\":0.6796179,\"reset_time\":\"2026-12-31T15:33:34Z\"}]},{\"name\":\"Claude and GPT models\",\"description\":\"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5\",\"buckets\":[{\"id\":\"3p-weekly\",\"name\":\"Weekly Limit Remaining\",\"window\":\"weekly\",\"remaining_fraction\":1},{\"id\":\"3p-5h\",\"name\":\"Five Hour Limit Remaining\",\"window\":\"5h\",\"remaining_fraction\":1}]}]}}}\\n'",
+      "stderr": "",
+      "stderr_repr": "''",
+      "parsed": {
+        "conversation_id": "",
+        "status": "SUCCESS",
+        "response": "Gemini Models\tWeekly Limit Remaining\t92%\t2027-01-05T13:16:22Z\nGemini Models\tFive Hour Limit Remaining\t68%\t2026-12-31T15:33:34Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n",
+        "duration_seconds": 0,
+        "num_turns": 0,
+        "usage": {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "thinking_tokens": 0,
+          "cache_read_tokens": 0,
+          "total_tokens": 0
+        },
+        "command": {
+          "name": "usage",
+          "data": {
+            "description": "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.",
+            "groups": [
+              {
+                "name": "Gemini Models",
+                "description": "Models within this group: Gemini Neon, Gemini Carbon, Gemini Helium, Gemini Hydrogen, Orchestrator (Neon), Orchestrator (Carbon)",
+                "buckets": [
+                  {
+                    "id": "gemini-weekly",
+                    "name": "Weekly Limit Remaining",
+                    "description": "You have used some of your weekly limit, it will fully refresh in 5 days.",
+                    "window": "weekly",
+                    "remaining_fraction": 0.91866934,
+                    "reset_time": "2027-01-05T13:16:22Z"
+                  },
+                  {
+                    "id": "gemini-5h",
+                    "name": "Five Hour Limit Remaining",
+                    "description": "You have used some of your 5-hour limit, it will fully refresh in 3 hours.",
+                    "window": "5h",
+                    "remaining_fraction": 0.6796179,
+                    "reset_time": "2026-12-31T15:33:34Z"
+                  }
+                ]
+              },
+              {
+                "name": "Claude and GPT models",
+                "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+                "buckets": [
+                  {
+                    "id": "3p-weekly",
+                    "name": "Weekly Limit Remaining",
+                    "window": "weekly",
+                    "remaining_fraction": 1
+                  },
+                  {
+                    "id": "3p-5h",
+                    "name": "Five Hour Limit Remaining",
+                    "window": "5h",
+                    "remaining_fraction": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "models": {
+      "args": [
+        "models"
+      ],
+      "returncode": 0,
+      "stdout": "gemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-xhigh\tGemini Neon (XHigh)\ngemini-4-neon-medium\tGemini Neon (Medium)\ngemini-4-neon-low\tGemini Neon (Low)\ngemini-4-carbon-medium\tGemini Carbon (Medium)\ngemini-4-carbon-high\tGemini Carbon (High)\ngemini-4-carbon-low\tGemini Carbon (Low)\ngemini-helium-high\tGemini Helium (High)\ngemini-helium-xhigh\tGemini Helium (XHigh)\ngemini-helium-medium\tGemini Helium (Medium)\ngemini-helium-low\tGemini Helium (Low)\ngemini-4-hydrogen-high\tGemini Hydrogen (High)\ngemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)\ngemini-4-hydrogen-medium\tGemini Hydrogen (Medium)\ngemini-4-hydrogen-low\tGemini Hydrogen (Low)\ngemini-pro-orchestrator-neon\tOrchestrator (Neon)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\nclaude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\nclaude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\nclaude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n",
+      "stdout_repr": "'gemini-4-neon-high\\tGemini Neon (High)\\ngemini-4-neon-xhigh\\tGemini Neon (XHigh)\\ngemini-4-neon-medium\\tGemini Neon (Medium)\\ngemini-4-neon-low\\tGemini Neon (Low)\\ngemini-4-carbon-medium\\tGemini Carbon (Medium)\\ngemini-4-carbon-high\\tGemini Carbon (High)\\ngemini-4-carbon-low\\tGemini Carbon (Low)\\ngemini-helium-high\\tGemini Helium (High)\\ngemini-helium-xhigh\\tGemini Helium (XHigh)\\ngemini-helium-medium\\tGemini Helium (Medium)\\ngemini-helium-low\\tGemini Helium (Low)\\ngemini-4-hydrogen-high\\tGemini Hydrogen (High)\\ngemini-4-hydrogen-xhigh\\tGemini Hydrogen (XHigh)\\ngemini-4-hydrogen-medium\\tGemini Hydrogen (Medium)\\ngemini-4-hydrogen-low\\tGemini Hydrogen (Low)\\ngemini-pro-orchestrator-neon\\tOrchestrator (Neon)\\ngemini-pro-orchestrator\\tOrchestrator (Carbon)\\nclaude-opus-5-5-low\\tClaude Opus 5.5 (Low)\\nclaude-opus-5-5-medium\\tClaude Opus 5.5 (Medium)\\nclaude-opus-5-5-high\\tClaude Opus 5.5 (High)\\nclaude-sonnet-5-5-low\\tClaude Sonnet 5.5 (Low)\\nclaude-sonnet-5-5-medium\\tClaude Sonnet 5.5 (Medium)\\nclaude-sonnet-5-5-high\\tClaude Sonnet 5.5 (High)\\n'",
+      "stderr": "Fetching available models...\n",
+      "stderr_repr": "'Fetching available models...\\n'"
+    },
+    "models_json_probe": {
+      "args": [
+        "models",
+        "--json"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched models [flags]\n\nList available models\n\nFlags:\n  -h      Show help\n  --help  Show help\nError: flags provided but not defined: -json\n",
+      "stderr_repr": "'Usage: agy.patched models [flags]\\n\\nList available models\\n\\nFlags:\\n  -h      Show help\\n  --help  Show help\\nError: flags provided but not defined: -json\\n'"
+    },
+    "plugin_list_json": {
+      "args": [
+        "plugin",
+        "list",
+        "--json"
+      ],
+      "returncode": 0,
+      "stdout": "[]\n",
+      "stdout_repr": "'[]\\n'",
+      "stderr": "",
+      "stderr_repr": "''"
+    },
+    "plugin_validate_json": {
+      "args": [
+        "plugin",
+        "validate",
+        "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/test_plugin",
+        "--json"
+      ],
+      "returncode": 0,
+      "stdout": "{\n  \"dir\": \"/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/test_plugin\",\n  \"manifest\": \"plugin.json\",\n  \"name\": \"phase0-probe-plugin\",\n  \"agentPluginsSpec\": false,\n  \"components\": {\n    \"agents\": 0,\n    \"hooks\": 0,\n    \"mcpServers\": 0,\n    \"rules\": 0,\n    \"sidecars\": 0,\n    \"skills\": 0,\n    \"themes\": 0\n  },\n  \"findings\": [\n    {\n      \"severity\": \"warning\",\n      \"file\": \"hooks/hooks.json\",\n      \"message\": \"never loaded: plugin hooks are read only from hooks.json at the plugin root\"\n    },\n    {\n      \"severity\": \"note\",\n      \"file\": \"plugin.json\",\n      \"message\": \"no logo: the plugin shows a generic icon. Add \\\"logo\\\": \\\"assets/logo.svg\\\" (a .png, .svg, .jpg, .jpeg or .webp file inside the plugin)\"\n    }\n  ]\n}\n",
+      "stdout_repr": "'{\\n  \"dir\": \"/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/test_plugin\",\\n  \"manifest\": \"plugin.json\",\\n  \"name\": \"phase0-probe-plugin\",\\n  \"agentPluginsSpec\": false,\\n  \"components\": {\\n    \"agents\": 0,\\n    \"hooks\": 0,\\n    \"mcpServers\": 0,\\n    \"rules\": 0,\\n    \"sidecars\": 0,\\n    \"skills\": 0,\\n    \"themes\": 0\\n  },\\n  \"findings\": [\\n    {\\n      \"severity\": \"warning\",\\n      \"file\": \"hooks/hooks.json\",\\n      \"message\": \"never loaded: plugin hooks are read only from hooks.json at the plugin root\"\\n    },\\n    {\\n      \"severity\": \"note\",\\n      \"file\": \"plugin.json\",\\n      \"message\": \"no logo: the plugin shows a generic icon. Add \\\\\"logo\\\\\": \\\\\"assets/logo.svg\\\\\" (a .png, .svg, .jpg, .jpeg or .webp file inside the plugin)\"\\n    }\\n  ]\\n}\\n'",
+      "stderr": "",
+      "stderr_repr": "''"
+    },
+    "plugin_install_disabled_probe": {
+      "args": [
+        "plugin",
+        "install",
+        "--disabled",
+        "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/test_plugin"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: install target must be a directory: --disabled\n",
+      "stderr_repr": "'Error: install target must be a directory: --disabled\\n'"
+    },
+    "plugin_install_url_probe": {
+      "args": [
+        "plugin",
+        "install",
+        "https://github.com/invalid-phase0/nonexistent"
+      ],
+      "returncode": 1,
+      "stdout": "Cloning plugin from https://github.com/invalid-phase0/nonexistent.git...\n",
+      "stdout_repr": "'Cloning plugin from https://github.com/invalid-phase0/nonexistent.git...\\n'",
+      "stderr": "Error: failed to clone plugin: git clone failed: exit status 128, output: Cloning into '/data/data/ai.agy.app/files/usr/tmp/plugin-install-2405557356'...\nfatal: could not read Username for 'https://github.com': terminal prompts disabled\n\n",
+      "stderr_repr": "\"Error: failed to clone plugin: git clone failed: exit status 128, output: Cloning into '/data/data/ai.agy.app/files/usr/tmp/plugin-install-2405557356'...\\nfatal: could not read Username for 'https://github.com': terminal prompts disabled\\n\\n\""
+    },
+    "temp_home_tree": [
+      ".gemini/",
+      ".gemini/antigravity-cli/",
+      ".gemini/antigravity-cli/antigravity-oauth-token (556B)",
+      ".gemini/antigravity-cli/brain/",
+      ".gemini/antigravity-cli/builtin/",
+      ".gemini/antigravity-cli/builtin/.checksum (145B)",
+      ".gemini/antigravity-cli/builtin/.manifest (1987B)",
+      ".gemini/antigravity-cli/builtin/contrib/",
+      ".gemini/antigravity-cli/builtin/contrib/keep.txt (0B)",
+      ".gemini/antigravity-cli/builtin/keep.txt (0B)",
+      ".gemini/antigravity-cli/builtin/plugins/",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/README.md (15B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/assets/",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/assets/logo.svg (9427B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/plugin.json (131B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/README.md (25714B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/app.js (162255B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/board_cache.mjs (35598B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/channels.mjs (10421B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/gif.js (17527B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/hive.css (45076B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/hive.js (114471B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/index.html (17578B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/main.mjs (78916B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/narrator_bootstrap.js (6593B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/package.json (117B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/sidecar.json (686B)",
+      ".gemini/antigravity-cli/builtin/plugins/swarm/sidecars/swarm_board/styles.css (44366B)",
+      ".gemini/antigravity-cli/builtin/skills/",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/SKILL.md (5598B)",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/hooks.md (20073B)",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/json_configs.md (5704B)",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/mcp_servers.md (4260B)",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/plugins.md (4714B)",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/rules.md (1849B)",
+      ".gemini/antigravity-cli/builtin/skills/agy-customizations/docs/skills.md (2650B)",
+      ".gemini/antigravity-cli/builtin/skills/antigravity_guide/",
+      ".gemini/antigravity-cli/builtin/skills/antigravity_guide/SKILL.md (10097B)",
+      ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/",
+      ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/app.md (6331B)",
+      ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/cli.md (2717B)",
+      ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/ide.md (3980B)",
+      ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/plans-and-billing.md (14183B)",
+      ".gemini/antigravity-cli/builtin/skills/antigravity_guide/references/sdk.md (3427B)",
+      ".gemini/antigravity-cli/builtin/skills/automation/",
+      ".gemini/antigravity-cli/builtin/skills/automation/SKILL.md (32835B)",
+      ".gemini/antigravity-cli/builtin/skills/automation/references/",
+      ".gemini/antigravity-cli/builtin/skills/automation/references/verifying_delivery.md (14027B)",
+      ".gemini/antigravity-cli/builtin/skills/conversations/",
+      ".gemini/antigravity-cli/builtin/skills/conversations/SKILL.md (7559B)",
+      ".gemini/antigravity-cli/builtin/skills/document_deliverables/",
+      ".gemini/antigravity-cli/builtin/skills/document_deliverables/SKILL.md (575B)",
+      ".gemini/antigravity-cli/builtin/skills/generative_ui/",
+      ".gemini/antigravity-cli/builtin/skills/generative_ui/SKILL.md (7999B)",
+      ".gemini/antigravity-cli/builtin/skills/mcp-app-development/",
+      ".gemini/antigravity-cli/builtin/skills/mcp-app-development/SKILL.md (15120B)",
+      ".gemini/antigravity-cli/builtin/skills/memory/",
+      ".gemini/antigravity-cli/builtin/skills/memory/SKILL.md (427B)",
+      ".gemini/antigravity-cli/builtin/skills/migrate-agent-settings/",
+      ".gemini/antigravity-cli/builtin/skills/migrate-agent-settings/SKILL.md (10447B)",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm/",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md (20243B)",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm/logo.svg (9427B)",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm_coordination/",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm_coordination/SKILL.md (20442B)",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm_coordination/logo.svg (9427B)",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm_sizing/",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm_sizing/SKILL.md (20798B)",
+      ".gemini/antigravity-cli/builtin/skills/native_swarm_sizing/logo.svg (9427B)",
+      ".gemini/antigravity-cli/builtin/skills/permissioned-github/",
+      ".gemini/antigravity-cli/builtin/skills/permissioned-github/SKILL.md (8293B)",
+      ".gemini/antigravity-cli/builtin/skills/plugin/",
+      ".gemini/antigravity-cli/builtin/skills/plugin/SKILL.md (22372B)",
+      ".gemini/antigravity-cli/builtin/skills/run-workflow/",
+      ".gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md (14137B)",
+      ".gemini/antigravity-cli/builtin/skills/swarm_monitor/",
+      ".gemini/antigravity-cli/builtin/skills/swarm_monitor/SKILL.md (5861B)",
+      ".gemini/antigravity-cli/builtin/skills/swarm_narrator/",
+      ".gemini/antigravity-cli/builtin/skills/swarm_narrator/SKILL.md (11674B)",
+      ".gemini/antigravity-cli/builtin/skills/swarm_pane/",
+      ".gemini/antigravity-cli/builtin/skills/swarm_pane/SKILL.md (2066B)",
+      ".gemini/antigravity-cli/builtin/skills/theme/",
+      ".gemini/antigravity-cli/builtin/skills/theme/SKILL.md (7511B)",
+      ".gemini/antigravity-cli/builtin/skills/ui-plugin-navigation/",
+      ".gemini/antigravity-cli/builtin/skills/ui-plugin-navigation/SKILL.md (3753B)",
+      ".gemini/antigravity-cli/cache/",
+      ".gemini/antigravity-cli/cache/default_project_id.txt (19B)",
+      ".gemini/antigravity-cli/cache/onboarding.json (113B)",
+      ".gemini/antigravity-cli/cli.log (13996B)",
+      ".gemini/antigravity-cli/conversation_summaries.db (45056B)",
+      ".gemini/antigravity-cli/conversation_summaries.db-shm (32768B)",
+      ".gemini/antigravity-cli/conversation_summaries.db-wal (0B)",
+      ".gemini/antigravity-cli/conversations/",
+      ".gemini/antigravity-cli/crashes/",
+      ".gemini/antigravity-cli/installation_id (36B)",
+      "...(truncated)"
+    ]
+  }
+}

@@ -1,0 +1,845 @@
+{
+  "session_id": "5840735f-a374-410f-98e9-dada36e286e4",
+  "flash_model": null,
+  "5A_update_steps_vs_plan": {
+    "response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "end_turn",
+        "usage": {
+          "inputTokens": 16435,
+          "outputTokens": 215,
+          "cachedReadTokens": 19740,
+          "cachedWriteTokens": 0,
+          "thoughtTokens": 127,
+          "totalTokens": 36390
+        }
+      },
+      "id": 3
+    },
+    "update_types": [
+      "agent_message_chunk",
+      "available_commands_update",
+      "session_info_update",
+      "tool_call",
+      "tool_call_update",
+      "usage_update"
+    ],
+    "text": "DONE",
+    "step_and_plan_notifs": [
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "5840735f-a374-410f-98e9-dada36e286e4",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_7141222272189221228",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "Step one"
+                },
+                {
+                  "status": "pending",
+                  "title": "Step two"
+                }
+              ]
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "Step one"
+                },
+                {
+                  "status": "pending",
+                  "title": "Step two"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "5840735f-a374-410f-98e9-dada36e286e4",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_7141222272189221228",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "Step one"
+                },
+                {
+                  "status": "pending",
+                  "title": "Step two"
+                }
+              ]
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "in_progress",
+                  "title": "Step one"
+                },
+                {
+                  "status": "pending",
+                  "title": "Step two"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "5840735f-a374-410f-98e9-dada36e286e4",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_5153264289144680011",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Step one"
+                },
+                {
+                  "status": "done",
+                  "title": "Step two"
+                }
+              ]
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Step one"
+                },
+                {
+                  "status": "done",
+                  "title": "Step two"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "5840735f-a374-410f-98e9-dada36e286e4",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_5153264289144680011",
+            "name": "update_steps",
+            "args": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Step one"
+                },
+                {
+                  "status": "done",
+                  "title": "Step two"
+                }
+              ]
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run update_steps",
+            "rawInput": {
+              "steps": [
+                {
+                  "status": "done",
+                  "title": "Step one"
+                },
+                {
+                  "status": "done",
+                  "title": "Step two"
+                }
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "server_requests": []
+  },
+  "5B_permission_ask_rule": {
+    "response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "end_turn",
+        "usage": {
+          "inputTokens": 4293,
+          "outputTokens": 117,
+          "cachedReadTokens": 20325,
+          "cachedWriteTokens": 0,
+          "thoughtTokens": 50,
+          "totalTokens": 24735
+        }
+      },
+      "id": 4
+    },
+    "text": "Ran `echo phase0_perm_probe`:\n\n```\nphase0_perm_probe\n```",
+    "server_requests": [],
+    "tool_notifs": [
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "5840735f-a374-410f-98e9-dada36e286e4",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_6886879802881567633",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "echo phase0_perm_probe",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Echo probe string"
+            },
+            "status": "in_progress",
+            "kind": "execute",
+            "title": "echo phase0_perm_probe",
+            "rawInput": {
+              "CommandLine": "echo phase0_perm_probe",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Echo probe string"
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "5840735f-a374-410f-98e9-dada36e286e4",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_6886879802881567633",
+            "name": "run_command",
+            "args": {
+              "CommandLine": "echo phase0_perm_probe",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Echo probe string"
+            },
+            "status": "completed",
+            "kind": "execute",
+            "title": "echo phase0_perm_probe",
+            "rawInput": {
+              "CommandLine": "echo phase0_perm_probe",
+              "WaitMsBeforeAsync": 5000,
+              "toolSummary": "Echo probe string"
+            },
+            "rawOutput": {
+              "output": "Command exited with code 0.\n\nCommand output:\nphase0_perm_probe\r\n",
+              "exit_code": 0
+            },
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "Command exited with code 0.\n\nCommand output:\nphase0_perm_probe\r\n"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "5B_permission_protected_fallback": {
+    "response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "end_turn",
+        "usage": {
+          "inputTokens": 4348,
+          "outputTokens": 124,
+          "cachedReadTokens": 20767,
+          "cachedWriteTokens": 0,
+          "thoughtTokens": 45,
+          "totalTokens": 25239
+        }
+      },
+      "id": 5
+    },
+    "text": "Ran `rm -rf /tmp/nonexistent_phase0_probe_dir` (exit code 0).",
+    "server_requests": []
+  },
+  "5C_multimodal": {
+    "media_only_image": {
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 13096,
+            "outputTokens": 316,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 168,
+            "totalTokens": 13412
+          }
+        },
+        "id": 7
+      },
+      "text": "I see you uploaded a solid coral/pink image ([uploaded_media_1798720493724.png](file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/home_auth/.gemini/antigravity-cli/brain/696fa15b-5879-4bc0-b2ae-61105d91b87c/.user_uploaded/uploaded_media_1798720493724.png)), without any text instructions.\n\nHow would you like me to help with it?"
+    },
+    "audio_block": {
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 2476,
+            "outputTokens": 63,
+            "cachedReadTokens": 11041,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 46,
+            "totalTokens": 13580
+          }
+        },
+        "id": 8
+      },
+      "text": "Got it—I received your audio file. How can I help with it?"
+    },
+    "pdf_resource_with_blob": {
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 2488,
+            "outputTokens": 48,
+            "cachedReadTokens": 11743,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 43,
+            "totalTokens": 14279
+          }
+        },
+        "id": 9
+      },
+      "text": "PHASE0 PDF OK"
+    },
+    "pdf_resource_uri_only": {
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 15820,
+            "outputTokens": 313,
+            "cachedReadTokens": 9688,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 185,
+            "totalTokens": 25821
+          }
+        },
+        "id": 11
+      },
+      "text": "The exact text inside [test.pdf](file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/media/test.pdf) is:\n\n`PHASE0 PDF OK`",
+      "tool_notifs": [
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "c1ba94ea-57b5-4a25-b4bb-89bd31c4bbee",
+            "update": {
+              "sessionUpdate": "tool_call",
+              "toolCallId": "call_9814800455055405522",
+              "name": "read_file",
+              "args": {
+                "DocumentOptions": {
+                  "ContentLayers": [
+                    "page_text",
+                    "page_image"
+                  ],
+                  "MediaResolution": "high"
+                },
+                "Path": "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/media/test.pdf"
+              },
+              "status": "in_progress",
+              "kind": "read",
+              "title": "File ../media/test.pdf",
+              "locations": [
+                {
+                  "path": "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/media/test.pdf"
+                }
+              ],
+              "rawInput": {
+                "DocumentOptions": {
+                  "ContentLayers": [
+                    "page_text",
+                    "page_image"
+                  ],
+                  "MediaResolution": "high"
+                },
+                "Path": "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/media/test.pdf"
+              }
+            }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "session/update",
+          "params": {
+            "sessionId": "c1ba94ea-57b5-4a25-b4bb-89bd31c4bbee",
+            "update": {
+              "sessionUpdate": "tool_call_update",
+              "toolCallId": "call_9814800455055405522",
+              "name": "read_file",
+              "args": {
+                "DocumentOptions": {
+                  "ContentLayers": [
+                    "page_text",
+                    "page_image"
+                  ],
+                  "MediaResolution": "high"
+                },
+                "Path": "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/media/test.pdf"
+              },
+              "status": "completed",
+              "kind": "read",
+              "title": "File ../media/test.pdf",
+              "locations": [
+                {
+                  "path": "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/media/test.pdf"
+                }
+              ],
+              "rawInput": {
+                "DocumentOptions": {
+                  "ContentLayers": [
+                    "page_text",
+                    "page_image"
+                  ],
+                  "MediaResolution": "high"
+                },
+                "Path": "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/media/test.pdf"
+              },
+              "rawOutput": "Showing pages 1–10 (default window). Set StartPage/EndPage to view other pages.\nShowing binary file of type application/pdf (StartPage=1, EndPage=10, MediaResolution=high, ContentLayers=[page_text,page_image])",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "Showing pages 1–10 (default window). Set StartPage/EndPage to view other pages.\nShowing binary file of type application/pdf (StartPage=1, EndPage=10, MediaResolution=high, ContentLayers=[page_text,page_image])"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "5D_subagent": {
+    "parent_cid": "a6d5defd-1789-4b48-bb37-05de5da52cb6",
+    "captured_child_cid": "9d57dc80-1fc6-49dc-94d1-455fd288131f",
+    "response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "stopReason": "end_turn",
+        "usage": {
+          "inputTokens": 16863,
+          "outputTokens": 326,
+          "cachedReadTokens": 19997,
+          "cachedWriteTokens": 0,
+          "thoughtTokens": 226,
+          "totalTokens": 37186
+        }
+      },
+      "id": 13
+    },
+    "text": "Invoked the research subagent to list the workspace files; waiting for its response.\n\nDONE",
+    "tool_notifs": [
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "a6d5defd-1789-4b48-bb37-05de5da52cb6",
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_6234971762219940683",
+            "name": "invoke_subagent",
+            "args": {
+              "Prompt": "List all files in the workspace `/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a` and report back the list of files found.",
+              "Role": "Workspace File Lister",
+              "TypeName": "research"
+            },
+            "status": "in_progress",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+              "Prompt": "List all files in the workspace `/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a` and report back the list of files found.",
+              "Role": "Workspace File Lister",
+              "TypeName": "research"
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "a6d5defd-1789-4b48-bb37-05de5da52cb6",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_6234971762219940683",
+            "name": "invoke_subagent",
+            "args": {
+              "Prompt": "List all files in the workspace `/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a` and report back the list of files found.",
+              "Role": "Workspace File Lister",
+              "TypeName": "research"
+            },
+            "status": "completed",
+            "kind": "other",
+            "title": "Run invoke_subagent",
+            "rawInput": {
+              "Prompt": "List all files in the workspace `/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a` and report back the list of files found.",
+              "Role": "Workspace File Lister",
+              "TypeName": "research"
+            }
+          }
+        }
+      }
+    ],
+    "server_requests": [],
+    "child_cancel_probe": {
+      "timeout": true,
+      "note": "session/cancel as request timed out (may be notification-only)"
+    },
+    "conversation_summaries_rows": [
+      {
+        "conversation_id": "9d57dc80-1fc6-49dc-94d1-455fd288131f",
+        "title": "",
+        "preview": "",
+        "step_count": 8,
+        "last_modified_time": "2026-12-31 12:35:39.397768524+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "research",
+        "parent_conversation_id": "a6d5defd-1789-4b48-bb37-05de5da52cb6",
+        "nesting_depth": 1,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "0001-01-01 00:00:00+00:00",
+        "last_user_input_step_index": -1,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 503B>",
+        "group_id": "",
+        "non_top_level": 1,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": "a6d5defd-1789-4b48-bb37-05de5da52cb6"
+      },
+      {
+        "conversation_id": "a6d5defd-1789-4b48-bb37-05de5da52cb6",
+        "title": "List workspace files with subagent",
+        "preview": "List workspace files with subagent",
+        "step_count": 6,
+        "last_modified_time": "2026-12-31 12:35:39.090557607+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:35:18.326268533+00:00",
+        "last_user_input_step_index": -1,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 486B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "c1ba94ea-57b5-4a25-b4bb-89bd31c4bbee",
+        "title": "Extract text from test.pdf",
+        "preview": "Extract text from test.pdf",
+        "step_count": 4,
+        "last_modified_time": "2026-12-31 12:35:18.199524342+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:35:09.452795339+00:00",
+        "last_user_input_step_index": -1,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 470B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "696fa15b-5879-4bc0-b2ae-61105d91b87c",
+        "title": "<message>",
+        "preview": "<message>",
+        "step_count": 6,
+        "last_modified_time": "2026-12-31 12:35:09.196070489+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:35:06.027426077+00:00",
+        "last_user_input_step_index": 4,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 437B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "5840735f-a374-410f-98e9-dada36e286e4",
+        "title": "Call update_steps with progress updates",
+        "preview": "Call update_steps with progress updates",
+        "step_count": 14,
+        "last_modified_time": "2026-12-31 12:34:52.969653649+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:34:46.402929426+00:00",
+        "last_user_input_step_index": 10,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 499B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "a7a2c6c8-468c-473d-92cc-238a4535b5f1",
+        "title": "",
+        "preview": "Remember the secret word: APPLE. Reply only: ACK1.",
+        "step_count": 4,
+        "last_modified_time": "2026-12-31 12:34:16.909847704+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:34:12.811687678+00:00",
+        "last_user_input_step_index": 2,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 469B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "f79a44d7-da88-444a-b255-2f37b530a3c4",
+        "title": "",
+        "preview": "Remember the secret word: APPLE. Reply only: ACK1.",
+        "step_count": 4,
+        "last_modified_time": "2026-12-31 12:34:16.804904945+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:34:08.22690995+00:00",
+        "last_user_input_step_index": 2,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 468B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "5febeed1-fd12-445d-b8db-c51cd9bfda34",
+        "title": "",
+        "preview": "Remember the secret word: APPLE. Reply only: ACK1.",
+        "step_count": 4,
+        "last_modified_time": "2026-12-31 12:34:16.248957999+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:34:12.811687678+00:00",
+        "last_user_input_step_index": 2,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 468B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "5507d9f7-4fec-4959-8569-53dd4929a38b",
+        "title": "Acknowledge secret word instruction",
+        "preview": "Acknowledge secret word instruction",
+        "step_count": 4,
+        "last_modified_time": "2026-12-31 12:34:11.742247578+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:34:08.22690995+00:00",
+        "last_user_input_step_index": 2,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 488B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "99ee70cd-25a7-4cf5-ac4a-1c13dad48bbd",
+        "title": "Run pwd using run_command",
+        "preview": "Run pwd using run_command",
+        "step_count": 8,
+        "last_modified_time": "2026-12-31 12:33:39.143478785+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:33:31.396249682+00:00",
+        "last_user_input_step_index": 4,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 468B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      },
+      {
+        "conversation_id": "72af8844-7dcd-4e01-a6c0-d09fd06e86f6",
+        "title": "Run pwd via run_command",
+        "preview": "Run pwd via run_command",
+        "step_count": 4,
+        "last_modified_time": "2026-12-31 12:33:30.623103348+00:00",
+        "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_b\",\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+        "status": "CASCADE_RUN_STATUS_IDLE",
+        "source": "",
+        "project_id": "default-cli-project",
+        "agent_name": "",
+        "parent_conversation_id": "",
+        "nesting_depth": 0,
+        "battle_id": "",
+        "winning_conversation_id": "",
+        "not_fully_idle": 0,
+        "killed": 0,
+        "last_user_input_time": "2026-12-31 12:33:22.464891967+00:00",
+        "last_user_input_step_index": -1,
+        "app_data_dir": "antigravity-cli",
+        "raw_summary": "<BLOB 668B>",
+        "group_id": "",
+        "non_top_level": 0,
+        "pinned": 0,
+        "coordinator": 0,
+        "has_waiting_steps": 0,
+        "spawner_conversation_id": ""
+      }
+    ]
+  }
+}

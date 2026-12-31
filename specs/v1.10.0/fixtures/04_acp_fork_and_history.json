@@ -1,0 +1,1290 @@
+{
+  "startup_notifications_after_init": [],
+  "init_session_caps": {
+    "resume": {},
+    "close": {},
+    "load": {},
+    "list": {},
+    "additionalDirectories": {},
+    "fork": {}
+  },
+  "session_f": {
+    "cid": "5507d9f7-4fec-4959-8569-53dd4929a38b",
+    "flash_model": null,
+    "turn1": {
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 11890,
+            "outputTokens": 70,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 67,
+            "totalTokens": 11960
+          }
+        },
+        "id": 3
+      },
+      "text": "ACK1",
+      "message_ids": [
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "keys": [
+            "content",
+            "messageId",
+            "sessionUpdate"
+          ],
+          "messageId": "step-1",
+          "text_preview": "ACK1"
+        }
+      ]
+    },
+    "turn2": {
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 2345,
+            "outputTokens": 32,
+            "cachedReadTokens": 9695,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 29,
+            "totalTokens": 12072
+          }
+        },
+        "id": 4
+      },
+      "text": "ACK2",
+      "message_ids": [
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "keys": [
+            "content",
+            "messageId",
+            "sessionUpdate"
+          ],
+          "messageId": "step-3",
+          "text_preview": "ACK2"
+        }
+      ]
+    }
+  },
+  "storage_before_fork": {
+    "transcript": {
+      "exists": true,
+      "line_count": 4,
+      "sample_entries": [
+        {
+          "step_index": 0,
+          "source": "USER_EXPLICIT",
+          "type": "USER_INPUT",
+          "status": "DONE",
+          "created_at": "2026-12-31T12:34:04Z",
+          "content": "<USER_REQUEST>\nRemember the secret word: APPLE. Reply only: ACK1.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current loca"
+        },
+        {
+          "step_index": 1,
+          "source": "MODEL",
+          "type": "PLANNER_RESPONSE",
+          "status": "DONE",
+          "created_at": "2026-12-31T12:34:04Z",
+          "model": "gemini-4-neon-high",
+          "input_tokens": 11890,
+          "cache_read_tokens": 0,
+          "output_tokens": 70,
+          "content": "ACK1"
+        },
+        {
+          "step_index": 2,
+          "source": "USER_EXPLICIT",
+          "type": "USER_INPUT",
+          "status": "DONE",
+          "created_at": "2026-12-31T12:34:08Z",
+          "content": "<USER_REQUEST>\nRemember the secret word: BANANA. Reply only: ACK2.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current loc"
+        },
+        {
+          "step_index": 3,
+          "source": "MODEL",
+          "type": "PLANNER_RESPONSE",
+          "status": "DONE",
+          "created_at": "2026-12-31T12:34:08Z",
+          "model": "gemini-4-neon-high",
+          "input_tokens": 2345,
+          "cache_read_tokens": 9695,
+          "output_tokens": 32,
+          "content": "ACK2"
+        }
+      ]
+    },
+    "conv_db": {
+      "exists": true,
+      "size_bytes": 425984,
+      "tables": {
+        "battle_mode_infos": {
+          "columns": [
+            "idx",
+            "data"
+          ],
+          "row_count": 0,
+          "sample_rows": []
+        },
+        "executor_metadata": {
+          "columns": [
+            "idx",
+            "data"
+          ],
+          "row_count": 2,
+          "sample_rows": [
+            {
+              "idx": 0,
+              "data": "<BLOB 14717B>"
+            },
+            {
+              "idx": 1,
+              "data": "<BLOB 14717B>"
+            }
+          ]
+        },
+        "gen_metadata": {
+          "columns": [
+            "idx",
+            "data",
+            "size"
+          ],
+          "row_count": 2,
+          "sample_rows": [
+            {
+              "idx": 0,
+              "data": "<BLOB 1322B>",
+              "size": 0
+            },
+            {
+              "idx": 1,
+              "data": "<BLOB 75616B>",
+              "size": 0
+            }
+          ]
+        },
+        "parent_references": {
+          "columns": [
+            "idx",
+            "data"
+          ],
+          "row_count": 0,
+          "sample_rows": []
+        },
+        "steps": {
+          "columns": [
+            "idx",
+            "step_type",
+            "status",
+            "has_subtrajectory",
+            "metadata",
+            "error_details",
+            "permissions",
+            "task_details",
+            "render_info",
+            "step_payload",
+            "step_format"
+          ],
+          "row_count": 4,
+          "sample_rows": [
+            {
+              "idx": 0,
+              "step_type": 14,
+              "status": 3,
+              "has_subtrajectory": 0,
+              "metadata": "<BLOB 187B>",
+              "error_details": null,
+              "permissions": null,
+              "task_details": null,
+              "render_info": null,
+              "step_payload": "<BLOB 2034B>",
+              "step_format": 0
+            },
+            {
+              "idx": 1,
+              "step_type": 15,
+              "status": 3,
+              "has_subtrajectory": 0,
+              "metadata": "<BLOB 384B>",
+              "error_details": null,
+              "permissions": null,
+              "task_details": null,
+              "render_info": null,
+              "step_payload": "<BLOB 1011B>",
+              "step_format": 0
+            },
+            {
+              "idx": 2,
+              "step_type": 14,
+              "status": 3,
+              "has_subtrajectory": 0,
+              "metadata": "<BLOB 192B>",
+              "error_details": null,
+              "permissions": null,
+              "task_details": null,
+              "render_info": null,
+              "step_payload": "<BLOB 3717B>",
+              "step_format": 0
+            },
+            {
+              "idx": 3,
+              "step_type": 15,
+              "status": 3,
+              "has_subtrajectory": 0,
+              "metadata": "<BLOB 386B>",
+              "error_details": null,
+              "permissions": null,
+              "task_details": null,
+              "render_info": null,
+              "step_payload": "<BLOB 884B>",
+              "step_format": 0
+            }
+          ]
+        },
+        "trajectory_meta": {
+          "columns": [
+            "trajectory_id",
+            "cascade_id",
+            "trajectory_type",
+            "source"
+          ],
+          "row_count": 1,
+          "sample_rows": [
+            {
+              "trajectory_id": "687e5113-2a7f-43c2-a0b1-00187d030594",
+              "cascade_id": "5507d9f7-4fec-4959-8569-53dd4929a38b",
+              "trajectory_type": 4,
+              "source": 17
+            }
+          ]
+        },
+        "trajectory_metadata_blob": {
+          "columns": [
+            "id",
+            "data"
+          ],
+          "row_count": 1,
+          "sample_rows": [
+            {
+              "id": "main",
+              "data": "<BLOB 746B>"
+            }
+          ]
+        }
+      }
+    },
+    "summaries_db": {
+      "exists": true,
+      "size_bytes": 45056,
+      "tables": {
+        "conversation_summaries": {
+          "columns": [
+            "conversation_id",
+            "title",
+            "preview",
+            "step_count",
+            "last_modified_time",
+            "workspace_uris",
+            "status",
+            "source",
+            "project_id",
+            "agent_name",
+            "parent_conversation_id",
+            "nesting_depth",
+            "battle_id",
+            "winning_conversation_id",
+            "not_fully_idle",
+            "killed",
+            "last_user_input_time",
+            "last_user_input_step_index",
+            "app_data_dir",
+            "raw_summary",
+            "group_id",
+            "non_top_level",
+            "pinned",
+            "coordinator",
+            "has_waiting_steps",
+            "spawner_conversation_id"
+          ],
+          "row_count": 3,
+          "matched_rows": [
+            {
+              "conversation_id": "5507d9f7-4fec-4959-8569-53dd4929a38b",
+              "title": "Acknowledge secret word instruction",
+              "preview": "Acknowledge secret word instruction",
+              "step_count": 4,
+              "last_modified_time": "2026-12-31 12:34:11.742247578+00:00",
+              "workspace_uris": "[\"file:///data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a\"]",
+              "status": "CASCADE_RUN_STATUS_IDLE",
+              "source": "",
+              "project_id": "default-cli-project",
+              "agent_name": "",
+              "parent_conversation_id": "",
+              "nesting_depth": 0,
+              "battle_id": "",
+              "winning_conversation_id": "",
+              "not_fully_idle": 0,
+              "killed": 0,
+              "last_user_input_time": "2026-12-31 12:34:08.22690995+00:00",
+              "last_user_input_step_index": 2,
+              "app_data_dir": "antigravity-cli",
+              "raw_summary": "<BLOB 488B>",
+              "group_id": "",
+              "non_top_level": 0,
+              "pinned": 0,
+              "coordinator": 0,
+              "has_waiting_steps": 0,
+              "spawner_conversation_id": ""
+            }
+          ]
+        },
+        "summarystore_meta": {
+          "columns": [
+            "key",
+            "value"
+          ],
+          "row_count": 1,
+          "sample_rows": [
+            {
+              "key": "schema_version",
+              "value": "4"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "fork_tests": {
+    "per_turn_request": {
+      "sessionId": "5507d9f7-4fec-4959-8569-53dd4929a38b",
+      "cwd": "/data/data/ai.agy.app/files/usr/tmp/agy_phase0_v110/ws_a",
+      "_meta": {
+        "jetbrains": {
+          "air": {
+            "fork": {
+              "messageId": "step-1"
+            }
+          }
+        }
+      }
+    },
+    "per_turn_response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "sessionId": "5febeed1-fd12-445d-b8db-c51cd9bfda34",
+        "models": {
+          "availableModels": [
+            {
+              "modelId": "gemini-4-neon-high",
+              "name": "Gemini Neon (High)"
+            },
+            {
+              "modelId": "gemini-4-neon-xhigh",
+              "name": "Gemini Neon (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-neon-medium",
+              "name": "Gemini Neon (Medium)"
+            },
+            {
+              "modelId": "gemini-4-neon-low",
+              "name": "Gemini Neon (Low)"
+            },
+            {
+              "modelId": "gemini-4-carbon-medium",
+              "name": "Gemini Carbon (Medium)"
+            },
+            {
+              "modelId": "gemini-4-carbon-high",
+              "name": "Gemini Carbon (High)"
+            },
+            {
+              "modelId": "gemini-4-carbon-low",
+              "name": "Gemini Carbon (Low)"
+            },
+            {
+              "modelId": "gemini-helium-high",
+              "name": "Gemini Helium (High)"
+            },
+            {
+              "modelId": "gemini-helium-xhigh",
+              "name": "Gemini Helium (XHigh)"
+            },
+            {
+              "modelId": "gemini-helium-medium",
+              "name": "Gemini Helium (Medium)"
+            },
+            {
+              "modelId": "gemini-helium-low",
+              "name": "Gemini Helium (Low)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-high",
+              "name": "Gemini Hydrogen (High)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-xhigh",
+              "name": "Gemini Hydrogen (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-medium",
+              "name": "Gemini Hydrogen (Medium)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-low",
+              "name": "Gemini Hydrogen (Low)"
+            },
+            {
+              "modelId": "gemini-pro-orchestrator-neon",
+              "name": "Orchestrator (Neon)"
+            },
+            {
+              "modelId": "gemini-pro-orchestrator",
+              "name": "Orchestrator (Carbon)"
+            },
+            {
+              "modelId": "claude-opus-5-5-low",
+              "name": "Claude Opus 5.5 (Low)"
+            },
+            {
+              "modelId": "claude-opus-5-5-medium",
+              "name": "Claude Opus 5.5 (Medium)"
+            },
+            {
+              "modelId": "claude-opus-5-5-high",
+              "name": "Claude Opus 5.5 (High)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-low",
+              "name": "Claude Sonnet 5.5 (Low)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-medium",
+              "name": "Claude Sonnet 5.5 (Medium)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-high",
+              "name": "Claude Sonnet 5.5 (High)"
+            }
+          ],
+          "currentModelId": "gemini-4-neon-high"
+        },
+        "modes": {
+          "currentModeId": "default",
+          "availableModes": [
+            {
+              "id": "default",
+              "name": "Default",
+              "description": "Ask before edits and commands, per your permission settings."
+            },
+            {
+              "id": "accept-edits",
+              "name": "Accept edits",
+              "description": "Approve file edits in the workspace without asking."
+            },
+            {
+              "id": "plan",
+              "name": "Plan",
+              "description": "Plan carefully before executing a task."
+            }
+          ]
+        },
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gemini-4-neon",
+            "options": [
+              {
+                "value": "gemini-4-neon",
+                "name": "Gemini Neon"
+              },
+              {
+                "value": "gemini-4-carbon",
+                "name": "Gemini Carbon"
+              },
+              {
+                "value": "gemini-helium",
+                "name": "Gemini Helium"
+              },
+              {
+                "value": "gemini-4-hydrogen",
+                "name": "Gemini Hydrogen"
+              },
+              {
+                "value": "gemini-pro-orchestrator-neon",
+                "name": "Orchestrator (Neon)"
+              },
+              {
+                "value": "gemini-pro-orchestrator",
+                "name": "Orchestrator (Carbon)"
+              },
+              {
+                "value": "claude-opus-5-5",
+                "name": "Claude Opus 5.5"
+              },
+              {
+                "value": "claude-sonnet-5-5",
+                "name": "Claude Sonnet 5.5"
+              }
+            ]
+          },
+          {
+            "id": "thought_level",
+            "name": "Thinking Level",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              },
+              {
+                "value": "xhigh",
+                "name": "Extra"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Ask before edits and commands, per your permission settings."
+              },
+              {
+                "value": "accept-edits",
+                "name": "Accept edits",
+                "description": "Approve file edits in the workspace without asking."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Plan carefully before executing a task."
+              }
+            ]
+          }
+        ],
+        "_meta": {
+          "antigravity": {
+            "tier": {
+              "name": "Google AI Pro",
+              "id": "g1-pro-tier",
+              "upgradeUri": "https://antigravity.google/g1-upgrade"
+            }
+          }
+        }
+      },
+      "id": 5
+    },
+    "per_turn_notifs": [],
+    "immediate_visibility_before_prompt": {
+      "conv_db_exists": true,
+      "summaries_db_row": {
+        "exists": true,
+        "size_bytes": 45056,
+        "tables": {
+          "conversation_summaries": {
+            "columns": [
+              "conversation_id",
+              "title",
+              "preview",
+              "step_count",
+              "last_modified_time",
+              "workspace_uris",
+              "status",
+              "source",
+              "project_id",
+              "agent_name",
+              "parent_conversation_id",
+              "nesting_depth",
+              "battle_id",
+              "winning_conversation_id",
+              "not_fully_idle",
+              "killed",
+              "last_user_input_time",
+              "last_user_input_step_index",
+              "app_data_dir",
+              "raw_summary",
+              "group_id",
+              "non_top_level",
+              "pinned",
+              "coordinator",
+              "has_waiting_steps",
+              "spawner_conversation_id"
+            ],
+            "row_count": 3,
+            "matched_rows": []
+          },
+          "summarystore_meta": {
+            "columns": [
+              "key",
+              "value"
+            ],
+            "row_count": 1,
+            "sample_rows": [
+              {
+                "key": "schema_version",
+                "value": "4"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "per_turn_recall": {
+      "response": {
+        "jsonrpc": "2.0",
+        "result": {
+          "stopReason": "end_turn",
+          "usage": {
+            "inputTokens": 12024,
+            "outputTokens": 42,
+            "cachedReadTokens": 0,
+            "cachedWriteTokens": 0,
+            "thoughtTokens": 40,
+            "totalTokens": 12066
+          }
+        },
+        "id": 6
+      },
+      "text": "APPLE",
+      "notifs_count": 3
+    },
+    "full_fork_response": {
+      "jsonrpc": "2.0",
+      "result": {
+        "sessionId": "f79a44d7-da88-444a-b255-2f37b530a3c4",
+        "models": {
+          "availableModels": [
+            {
+              "modelId": "gemini-4-neon-high",
+              "name": "Gemini Neon (High)"
+            },
+            {
+              "modelId": "gemini-4-neon-xhigh",
+              "name": "Gemini Neon (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-neon-medium",
+              "name": "Gemini Neon (Medium)"
+            },
+            {
+              "modelId": "gemini-4-neon-low",
+              "name": "Gemini Neon (Low)"
+            },
+            {
+              "modelId": "gemini-4-carbon-medium",
+              "name": "Gemini Carbon (Medium)"
+            },
+            {
+              "modelId": "gemini-4-carbon-high",
+              "name": "Gemini Carbon (High)"
+            },
+            {
+              "modelId": "gemini-4-carbon-low",
+              "name": "Gemini Carbon (Low)"
+            },
+            {
+              "modelId": "gemini-helium-high",
+              "name": "Gemini Helium (High)"
+            },
+            {
+              "modelId": "gemini-helium-xhigh",
+              "name": "Gemini Helium (XHigh)"
+            },
+            {
+              "modelId": "gemini-helium-medium",
+              "name": "Gemini Helium (Medium)"
+            },
+            {
+              "modelId": "gemini-helium-low",
+              "name": "Gemini Helium (Low)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-high",
+              "name": "Gemini Hydrogen (High)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-xhigh",
+              "name": "Gemini Hydrogen (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-medium",
+              "name": "Gemini Hydrogen (Medium)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-low",
+              "name": "Gemini Hydrogen (Low)"
+            },
+            {
+              "modelId": "gemini-pro-orchestrator-neon",
+              "name": "Orchestrator (Neon)"
+            },
+            {
+              "modelId": "gemini-pro-orchestrator",
+              "name": "Orchestrator (Carbon)"
+            },
+            {
+              "modelId": "claude-opus-5-5-low",
+              "name": "Claude Opus 5.5 (Low)"
+            },
+            {
+              "modelId": "claude-opus-5-5-medium",
+              "name": "Claude Opus 5.5 (Medium)"
+            },
+            {
+              "modelId": "claude-opus-5-5-high",
+              "name": "Claude Opus 5.5 (High)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-low",
+              "name": "Claude Sonnet 5.5 (Low)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-medium",
+              "name": "Claude Sonnet 5.5 (Medium)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-high",
+              "name": "Claude Sonnet 5.5 (High)"
+            }
+          ],
+          "currentModelId": "gemini-4-neon-high"
+        },
+        "modes": {
+          "currentModeId": "default",
+          "availableModes": [
+            {
+              "id": "default",
+              "name": "Default",
+              "description": "Ask before edits and commands, per your permission settings."
+            },
+            {
+              "id": "accept-edits",
+              "name": "Accept edits",
+              "description": "Approve file edits in the workspace without asking."
+            },
+            {
+              "id": "plan",
+              "name": "Plan",
+              "description": "Plan carefully before executing a task."
+            }
+          ]
+        },
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gemini-4-neon",
+            "options": [
+              {
+                "value": "gemini-4-neon",
+                "name": "Gemini Neon"
+              },
+              {
+                "value": "gemini-4-carbon",
+                "name": "Gemini Carbon"
+              },
+              {
+                "value": "gemini-helium",
+                "name": "Gemini Helium"
+              },
+              {
+                "value": "gemini-4-hydrogen",
+                "name": "Gemini Hydrogen"
+              },
+              {
+                "value": "gemini-pro-orchestrator-neon",
+                "name": "Orchestrator (Neon)"
+              },
+              {
+                "value": "gemini-pro-orchestrator",
+                "name": "Orchestrator (Carbon)"
+              },
+              {
+                "value": "claude-opus-5-5",
+                "name": "Claude Opus 5.5"
+              },
+              {
+                "value": "claude-sonnet-5-5",
+                "name": "Claude Sonnet 5.5"
+              }
+            ]
+          },
+          {
+            "id": "thought_level",
+            "name": "Thinking Level",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              },
+              {
+                "value": "xhigh",
+                "name": "Extra"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Ask before edits and commands, per your permission settings."
+              },
+              {
+                "value": "accept-edits",
+                "name": "Accept edits",
+                "description": "Approve file edits in the workspace without asking."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Plan carefully before executing a task."
+              }
+            ]
+          }
+        ],
+        "_meta": {
+          "antigravity": {
+            "tier": {
+              "name": "Google AI Pro",
+              "id": "g1-pro-tier",
+              "upgradeUri": "https://antigravity.google/g1-upgrade"
+            }
+          }
+        }
+      },
+      "id": 7
+    },
+    "full_fork_immediate_visibility": {
+      "conv_db_exists": true,
+      "summaries_db_row": {
+        "exists": true,
+        "size_bytes": 45056,
+        "tables": {
+          "conversation_summaries": {
+            "columns": [
+              "conversation_id",
+              "title",
+              "preview",
+              "step_count",
+              "last_modified_time",
+              "workspace_uris",
+              "status",
+              "source",
+              "project_id",
+              "agent_name",
+              "parent_conversation_id",
+              "nesting_depth",
+              "battle_id",
+              "winning_conversation_id",
+              "not_fully_idle",
+              "killed",
+              "last_user_input_time",
+              "last_user_input_step_index",
+              "app_data_dir",
+              "raw_summary",
+              "group_id",
+              "non_top_level",
+              "pinned",
+              "coordinator",
+              "has_waiting_steps",
+              "spawner_conversation_id"
+            ],
+            "row_count": 4,
+            "matched_rows": []
+          },
+          "summarystore_meta": {
+            "columns": [
+              "key",
+              "value"
+            ],
+            "row_count": 1,
+            "sample_rows": [
+              {
+                "key": "schema_version",
+                "value": "4"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "fork_errors": {
+    "invalid_message_id": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32602,
+        "message": "fork point message \"invalid-msg-id-000\" is not a message of this agent"
+      },
+      "id": 8
+    },
+    "closed_session": {
+      "jsonrpc": "2.0",
+      "result": {
+        "sessionId": "a7a2c6c8-468c-473d-92cc-238a4535b5f1",
+        "models": {
+          "availableModels": [
+            {
+              "modelId": "gemini-4-neon-high",
+              "name": "Gemini Neon (High)"
+            },
+            {
+              "modelId": "gemini-4-neon-xhigh",
+              "name": "Gemini Neon (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-neon-medium",
+              "name": "Gemini Neon (Medium)"
+            },
+            {
+              "modelId": "gemini-4-neon-low",
+              "name": "Gemini Neon (Low)"
+            },
+            {
+              "modelId": "gemini-4-carbon-medium",
+              "name": "Gemini Carbon (Medium)"
+            },
+            {
+              "modelId": "gemini-4-carbon-high",
+              "name": "Gemini Carbon (High)"
+            },
+            {
+              "modelId": "gemini-4-carbon-low",
+              "name": "Gemini Carbon (Low)"
+            },
+            {
+              "modelId": "gemini-helium-high",
+              "name": "Gemini Helium (High)"
+            },
+            {
+              "modelId": "gemini-helium-xhigh",
+              "name": "Gemini Helium (XHigh)"
+            },
+            {
+              "modelId": "gemini-helium-medium",
+              "name": "Gemini Helium (Medium)"
+            },
+            {
+              "modelId": "gemini-helium-low",
+              "name": "Gemini Helium (Low)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-high",
+              "name": "Gemini Hydrogen (High)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-xhigh",
+              "name": "Gemini Hydrogen (XHigh)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-medium",
+              "name": "Gemini Hydrogen (Medium)"
+            },
+            {
+              "modelId": "gemini-4-hydrogen-low",
+              "name": "Gemini Hydrogen (Low)"
+            },
+            {
+              "modelId": "gemini-pro-orchestrator-neon",
+              "name": "Orchestrator (Neon)"
+            },
+            {
+              "modelId": "gemini-pro-orchestrator",
+              "name": "Orchestrator (Carbon)"
+            },
+            {
+              "modelId": "claude-opus-5-5-low",
+              "name": "Claude Opus 5.5 (Low)"
+            },
+            {
+              "modelId": "claude-opus-5-5-medium",
+              "name": "Claude Opus 5.5 (Medium)"
+            },
+            {
+              "modelId": "claude-opus-5-5-high",
+              "name": "Claude Opus 5.5 (High)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-low",
+              "name": "Claude Sonnet 5.5 (Low)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-medium",
+              "name": "Claude Sonnet 5.5 (Medium)"
+            },
+            {
+              "modelId": "claude-sonnet-5-5-high",
+              "name": "Claude Sonnet 5.5 (High)"
+            }
+          ],
+          "currentModelId": "gemini-4-neon-high"
+        },
+        "modes": {
+          "currentModeId": "default",
+          "availableModes": [
+            {
+              "id": "default",
+              "name": "Default",
+              "description": "Ask before edits and commands, per your permission settings."
+            },
+            {
+              "id": "accept-edits",
+              "name": "Accept edits",
+              "description": "Approve file edits in the workspace without asking."
+            },
+            {
+              "id": "plan",
+              "name": "Plan",
+              "description": "Plan carefully before executing a task."
+            }
+          ]
+        },
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gemini-4-neon",
+            "options": [
+              {
+                "value": "gemini-4-neon",
+                "name": "Gemini Neon"
+              },
+              {
+                "value": "gemini-4-carbon",
+                "name": "Gemini Carbon"
+              },
+              {
+                "value": "gemini-helium",
+                "name": "Gemini Helium"
+              },
+              {
+                "value": "gemini-4-hydrogen",
+                "name": "Gemini Hydrogen"
+              },
+              {
+                "value": "gemini-pro-orchestrator-neon",
+                "name": "Orchestrator (Neon)"
+              },
+              {
+                "value": "gemini-pro-orchestrator",
+                "name": "Orchestrator (Carbon)"
+              },
+              {
+                "value": "claude-opus-5-5",
+                "name": "Claude Opus 5.5"
+              },
+              {
+                "value": "claude-sonnet-5-5",
+                "name": "Claude Sonnet 5.5"
+              }
+            ]
+          },
+          {
+            "id": "thought_level",
+            "name": "Thinking Level",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "high",
+            "options": [
+              {
+                "value": "low",
+                "name": "Low"
+              },
+              {
+                "value": "medium",
+                "name": "Medium"
+              },
+              {
+                "value": "high",
+                "name": "High"
+              },
+              {
+                "value": "xhigh",
+                "name": "Extra"
+              }
+            ]
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "default",
+            "options": [
+              {
+                "value": "default",
+                "name": "Default",
+                "description": "Ask before edits and commands, per your permission settings."
+              },
+              {
+                "value": "accept-edits",
+                "name": "Accept edits",
+                "description": "Approve file edits in the workspace without asking."
+              },
+              {
+                "value": "plan",
+                "name": "Plan",
+                "description": "Plan carefully before executing a task."
+              }
+            ]
+          }
+        ],
+        "_meta": {
+          "antigravity": {
+            "tier": {
+              "name": "Google AI Pro",
+              "id": "g1-pro-tier",
+              "upgradeUri": "https://antigravity.google/g1-upgrade"
+            }
+          }
+        }
+      },
+      "id": 10
+    }
+  },
+  "conversations_cli": {
+    "list_all_size": {
+      "args": [
+        "conversations",
+        "list",
+        "--limit",
+        "0",
+        "--sort",
+        "size"
+      ],
+      "returncode": 0,
+      "stdout": "Saved conversations: 6 (total 2.8 MB)\n\nID                                    SIZE      MODIFIED          STATUS  TITLE\na7a2c6c8-468c-473d-92cc-238a4535b5f1  480.0 KB  2026-12-31 12:34  idle    Remember the secret word: APPLE. Reply only: ACK1.\nf79a44d7-da88-444a-b255-2f37b530a3c4  480.0 KB  2026-12-31 12:34  idle    Remember the secret word: APPLE. Reply only: ACK1.\n5febeed1-fd12-445d-b8db-c51cd9bfda34  480.0 KB  2026-12-31 12:34  idle    Remember the secret word: APPLE. Reply only: ACK1.\n5507d9f7-4fec-4959-8569-53dd4929a38b  480.0 KB  2026-12-31 12:34  idle    Acknowledge secret word instruction\n99ee70cd-25a7-4cf5-ac4a-1c13dad48bbd  480.0 KB  2026-12-31 12:33  idle    Run pwd using run_command\n72af8844-7dcd-4e01-a6c0-d09fd06e86f6  480.0 KB  2026-12-31 12:33  idle    Run pwd via run_command\n",
+      "stdout_repr": "'Saved conversations: 6 (total 2.8 MB)\\n\\nID                                    SIZE      MODIFIED          STATUS  TITLE\\na7a2c6c8-468c-473d-92cc-238a4535b5f1  480.0 KB  2026-12-31 12:34  idle    Remember the secret word: APPLE. Reply only: ACK1.\\nf79a44d7-da88-444a-b255-2f37b530a3c4  480.0 KB  2026-12-31 12:34  idle    Remember the secret word: APPLE. Reply only: ACK1.\\n5febeed1-fd12-445d-b8db-c51cd9bfda34  480.0 KB  2026-12-31 12:34  idle    Remember the secret word: APPLE. Reply only: ACK1.\\n5507d9f7-4fec-4959-8569-53dd4929a38b  480.0 KB  2026-12-31 12:34  idle    Acknowledge secret word instruction\\n99ee70cd-25a7-4cf5-ac4a-1c13dad48bbd  480.0 KB  2026-12-31 12:33  idle    Run pwd using run_command\\n72af8844-7dcd-4e01-a6c0-d09fd06e86f6  480.0 KB  2026-12-31 12:33  idle    Run pwd via run_command\\n'",
+      "stderr": "",
+      "stderr_repr": "''"
+    },
+    "list_json_probe": {
+      "args": [
+        "conversations",
+        "list",
+        "--json"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched conversations list [flags]\n\nList saved conversations and disk usage\n\nFlags:\n  -h       Show help\n  --help   Show help\n  --limit  Maximum conversations to show (0 for all) (default 20)\n  --sort   Sort order: size or age (default size)\nError: flags provided but not defined: -json\n",
+      "stderr_repr": "'Usage: agy.patched conversations list [flags]\\n\\nList saved conversations and disk usage\\n\\nFlags:\\n  -h       Show help\\n  --help   Show help\\n  --limit  Maximum conversations to show (0 for all) (default 20)\\n  --sort   Sort order: size or age (default size)\\nError: flags provided but not defined: -json\\n'"
+    },
+    "compact_dry_run": {
+      "args": [
+        "conversations",
+        "compact",
+        "--dry-run"
+      ],
+      "returncode": 0,
+      "stdout": "No conversations to compact.\n",
+      "stdout_repr": "'No conversations to compact.\\n'",
+      "stderr": "",
+      "stderr_repr": "''"
+    },
+    "clean_dry_run_0s": {
+      "args": [
+        "conversations",
+        "clean",
+        "--dry-run",
+        "--older-than",
+        "0s"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: invalid duration \"0s\" (examples: 30d, 2w, 24h)\n",
+      "stderr_repr": "'Error: invalid duration \"0s\" (examples: 30d, 2w, 24h)\\n'"
+    },
+    "clean_dry_run_hidden": {
+      "args": [
+        "conversations",
+        "clean",
+        "--dry-run",
+        "--hidden",
+        "--older-than",
+        "0s"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: invalid duration \"0s\" (examples: 30d, 2w, 24h)\n",
+      "stderr_repr": "'Error: invalid duration \"0s\" (examples: 30d, 2w, 24h)\\n'"
+    },
+    "clean_dry_run_agent": {
+      "args": [
+        "conversations",
+        "clean",
+        "--dry-run",
+        "--agent",
+        "research",
+        "--older-than",
+        "0s"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Error: invalid duration \"0s\" (examples: 30d, 2w, 24h)\n",
+      "stderr_repr": "'Error: invalid duration \"0s\" (examples: 30d, 2w, 24h)\\n'"
+    },
+    "clean_exclude_probe": {
+      "args": [
+        "conversations",
+        "clean",
+        "--dry-run",
+        "--exclude",
+        "abc"
+      ],
+      "returncode": 1,
+      "stdout": "",
+      "stdout_repr": "''",
+      "stderr": "Usage: agy.patched conversations clean [flags] [id...]\n\nDelete old or specific saved conversations\n\nFlags:\n  --agent        Match root conversations (and their subagents) with the given agent name (comma-separated or repeatable; combine with --hidden to exclude visible custom-agent threads)\n  --dry-run      Preview matched conversations without modifying disk\n  -h             Show help\n  --help         Show help\n  --hidden       Match only root conversations hidden from the conversation list (and their subagents, e.g. workflow workers)\n  --keep-recent  Always keep the N most recently modified conversations (default 0)\n  --min-size     Match conversations at least this size (e.g. 50MB, 1GB)\n  --older-than   Match conversations unmodified for at least duration (e.g. 30d, 2w, 24h; filter-based clean defaults to 10m)\n  -y             Short alias for --yes\n  --yes          Skip confirmation prompt\nError: flags provided but not defined: -exclude\n",
+      "stderr_repr": "'Usage: agy.patched conversations clean [flags] [id...]\\n\\nDelete old or specific saved conversations\\n\\nFlags:\\n  --agent        Match root conversations (and their subagents) with the given agent name (comma-separated or repeatable; combine with --hidden to exclude visible custom-agent threads)\\n  --dry-run      Preview matched conversations without modifying disk\\n  -h             Show help\\n  --help         Show help\\n  --hidden       Match only root conversations hidden from the conversation list (and their subagents, e.g. workflow workers)\\n  --keep-recent  Always keep the N most recently modified conversations (default 0)\\n  --min-size     Match conversations at least this size (e.g. 50MB, 1GB)\\n  --older-than   Match conversations unmodified for at least duration (e.g. 30d, 2w, 24h; filter-based clean defaults to 10m)\\n  -y             Short alias for --yes\\n  --yes          Skip confirmation prompt\\nError: flags provided but not defined: -exclude\\n'"
+    }
+  }
+}

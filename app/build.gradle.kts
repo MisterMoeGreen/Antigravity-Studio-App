@@ -20,13 +20,13 @@ val resolvedVersionCode: Int = (project.findProperty("versionCode") as? String)?
     ?: versionProps.getProperty("VERSION_CODE", "10").toInt()
 
 val resolvedVersionName: String = (project.findProperty("versionName") as? String)
-    ?: versionProps.getProperty("VERSION_NAME", "1.2.0")
+    ?: versionProps.getProperty("VERSION_NAME", "1.10.0")
 
 val resolvedAgyVersion: String = (project.findProperty("agyVersion") as? String)
-    ?: versionProps.getProperty("AGY_VERSION", "1.4.2")
+    ?: versionProps.getProperty("AGY_VERSION", "1.6.6")
 
 val resolvedAgyMinVersion: String = (project.findProperty("agyMinVersion") as? String)
-    ?: versionProps.getProperty("AGY_MIN_VERSION", "1.4.12")
+    ?: versionProps.getProperty("AGY_MIN_VERSION", "1.6.6")
 
 val resolvedEngineEpoch: Int = (project.findProperty("engineCompatEpoch") as? String)?.toIntOrNull()
     ?: versionProps.getProperty("ENGINE_COMPAT_EPOCH", "1").toInt()

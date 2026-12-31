@@ -28,6 +28,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import unicodedata
 import zipfile
 import time
 import urllib.error
@@ -377,23 +379,41 @@ def emit_native_notif_event(payload: dict) -> None:
         pass
 
 
+APP_SETTINGS_LOCK = threading.RLock()
+
+
 def load_app_settings() -> dict[str, Any]:
-    if APP_SETTINGS_FILE.exists():
-        try:
-            return json.loads(APP_SETTINGS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {}
+    with APP_SETTINGS_LOCK:
+        if APP_SETTINGS_FILE.exists():
+            try:
+                return json.loads(APP_SETTINGS_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {}
 
 
 def save_app_settings(settings: dict[str, Any]) -> None:
-    try:
+    with APP_SETTINGS_LOCK:
+        try:
+            cur = load_app_settings()
+            cur.update(settings)
+            APP_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_secure(str(APP_SETTINGS_FILE), json.dumps(cur, indent=2) + "\n", mode=0o600)
+        except Exception as exc:
+            logger.warning("Failed saving app_settings.json: %s", exc)
+
+
+def update_app_settings(mutator: Any) -> dict[str, Any]:
+    """Atomically read-modify-write app_settings.json under APP_SETTINGS_LOCK."""
+    with APP_SETTINGS_LOCK:
         cur = load_app_settings()
-        cur.update(settings)
-        APP_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        APP_SETTINGS_FILE.write_text(json.dumps(cur, indent=2), encoding="utf-8")
-    except Exception as exc:
-        logger.warning("Failed saving app_settings.json: %s", exc)
+        mutator(cur)
+        try:
+            APP_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_secure(str(APP_SETTINGS_FILE), json.dumps(cur, indent=2) + "\n", mode=0o600)
+        except Exception as exc:
+            logger.warning("Failed updating app_settings.json: %s", exc)
+        return cur
 
 
 def _read_varint(stream: io.BytesIO) -> Optional[int]:
@@ -542,10 +562,16 @@ UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_MODELS: list[dict[str, Any]] = []
 
 VALID_MODES = ["default", "accept-edits", "plan"]
-VALID_EFFORTS = ["low", "medium", "high"]
+VALID_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 _cached_agy_version: Optional[str] = None
 _cached_agy_version_at: float = 0.0
+
+
+def invalidate_agy_version_cache() -> None:
+    global _cached_agy_version, _cached_agy_version_at
+    _cached_agy_version = None
+    _cached_agy_version_at = 0.0
 
 def get_agy_version() -> str:
     global _cached_agy_version, _cached_agy_version_at
@@ -592,10 +618,10 @@ def get_agy_version() -> str:
     except Exception:
         pass
 
-    return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.4.7")
+    return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
-APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.9.5")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "126")
+APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "127")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
@@ -624,8 +650,10 @@ KEYSTORE_VAULT_FILE = GEMINI_DIR / "keystore_vault.json"
 MCP_DIR = GEMINI_DIR / "mcp"
 MCP_DISABLED_DIR = GEMINI_DIR / "mcp_disabled"
 GLOBAL_SKILLS_DIR = GEMINI_CONFIG_DIR / "skills"
+CROSS_TOOL_SKILLS_DIR = HOME_DIR / ".agents" / "skills"
 BUILTIN_SKILLS_DIR = HOME_DIR / ".gemini" / "antigravity-cli" / "builtin" / "skills"
 PROTECTED_SYSTEM_SKILLS: frozenset[str] = frozenset({"ask-question"})
+SKILL_VERSION_RE = re.compile(r"^(?:stable|v?[0-9]+(?:\.[0-9]+){0,2}(?:-[a-zA-Z0-9._-]+)?)$")
 
 
 def atomic_write_secure(target_path: str, content: str, mode: int = 0o600) -> int:
@@ -633,7 +661,7 @@ def atomic_write_secure(target_path: str, content: str, mode: int = 0o600) -> in
     parent = os.path.dirname(target_path)
     if parent:
         os.makedirs(parent, mode=0o700, exist_ok=True)
-    tmp_path = f"{target_path}.tmp.{os.getpid()}"
+    tmp_path = f"{target_path}.tmp.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}"
     fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -1643,81 +1671,189 @@ def parse_skill_frontmatter(content: str) -> tuple[dict[str, str], str]:
     return {"name": name, "description": desc}, body
 
 
-def resolve_safe_skill_dir(target_path: str, allowed_roots: list[str]) -> str:
+def _is_within_root(real_path: str, real_root: str) -> bool:
+    try:
+        return os.path.commonpath([real_path, real_root]) == real_root
+    except ValueError:
+        return False
+
+
+def _find_git_root(path: Path) -> Optional[Path]:
+    cur = path.resolve()
+    for candidate in (cur, *cur.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def _pick_versioned_skill_dir(pkg_dir: Path, allowed_root_real: str, ws_boundary_real: Optional[str] = None) -> tuple[Optional[Path], Optional[str]]:
+    """If pkg_dir contains version subfolders (<pkg>/<ver>/SKILL.md), pick 'stable' or highest SemVer."""
+    direct = pkg_dir / "SKILL.md"
+    if direct.is_file():
+        real_direct = os.path.realpath(str(direct))
+        if _is_within_root(real_direct, allowed_root_real) and (not ws_boundary_real or _is_within_root(real_direct, ws_boundary_real)):
+            return pkg_dir, None
+        return None, None
+    candidates: list[tuple[int, tuple[int, ...], str, Path]] = []
+    try:
+        children = sorted(pkg_dir.iterdir())
+    except OSError:
+        return None, None
+    for sub in children:
+        if not sub.is_dir() or sub.name.startswith("."):
+            continue
+        if not SKILL_VERSION_RE.match(sub.name):
+            continue
+        skill_md = sub / "SKILL.md"
+        if not skill_md.is_file():
+            continue
+        real_md = os.path.realpath(str(skill_md))
+        if not _is_within_root(real_md, allowed_root_real):
+            continue
+        if ws_boundary_real and not _is_within_root(real_md, ws_boundary_real):
+            continue
+        if sub.name == "stable":
+            candidates.append((1, (999999, 999999, 999999), "stable", sub))
+        else:
+            candidates.append((0, _parse_semver(sub.name), sub.name, sub))
+    if not candidates:
+        return None, None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return candidates[0][3], candidates[0][2]
+
+
+def resolve_safe_skill_dir(target_path: str, allowed_roots: list[str], workspace_dir: Optional[str] = None) -> str:
     real_target = os.path.realpath(target_path)
     if os.path.basename(real_target) == "SKILL.md":
         real_target = os.path.dirname(real_target)
+    ws_boundary_real: Optional[str] = None
+    ws_skills_real: Optional[str] = None
+    if workspace_dir and Path(workspace_dir).is_dir():
+        ws_path = Path(workspace_dir)
+        ws_skills_real = os.path.realpath(str(ws_path / ".agents" / "skills"))
+        ws_root = _find_git_root(ws_path) or ws_path.resolve()
+        ws_boundary_real = os.path.realpath(str(ws_root))
+
     for root in allowed_roots:
         real_root = os.path.realpath(root)
-        if os.path.dirname(real_target) == real_root and real_target != real_root:
-            skill_slug = os.path.basename(real_target)
-            if SKILL_NAME_RE.match(skill_slug):
-                return real_target
+        if not _is_within_root(real_target, real_root) or real_target == real_root:
+            continue
+        if ws_skills_real and real_root == ws_skills_real and ws_boundary_real:
+            if not _is_within_root(real_target, ws_boundary_real):
+                continue
+        rel = os.path.relpath(real_target, real_root)
+        parts = [p for p in Path(rel).parts if p]
+        if any(p in (".", "..") or p.startswith(".") for p in parts):
+            continue
+        if len(parts) == 1 and SKILL_NAME_RE.match(parts[0]):
+            return real_target
+        if len(parts) == 2 and SKILL_NAME_RE.match(parts[0]) and SKILL_VERSION_RE.match(parts[1]):
+            return real_target
     raise PermissionError(f"Path '{target_path}' is outside allowed mutable skill directories")
 
 
+def _scan_skills_root(
+    root_dir: Path,
+    scope: str,
+    source_label: str,
+    is_builtin: bool,
+    seen_names: set[str],
+    ws_boundary_real: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    if not root_dir.exists():
+        return found
+    real_root = os.path.realpath(str(root_dir))
+    for d in sorted(root_dir.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        real_d = os.path.realpath(str(d))
+        if not _is_within_root(real_d, real_root):
+            logger.debug("Skipping escaping symlink skill dir %s", d)
+            continue
+        if ws_boundary_real and not _is_within_root(real_d, ws_boundary_real):
+            logger.debug("Skipping workspace-escaping skill dir %s", d)
+            continue
+        chosen_dir, chosen_ver = _pick_versioned_skill_dir(d, real_root, ws_boundary_real=ws_boundary_real)
+        if not chosen_dir:
+            continue
+        skill_md = chosen_dir / "SKILL.md"
+        try:
+            meta, _ = parse_skill_frontmatter(skill_md.read_text(encoding="utf-8"))
+            if meta["name"] in seen_names:
+                continue
+            entry: dict[str, Any] = {
+                "name": meta["name"],
+                "folder_name": d.name,
+                "description": meta["description"],
+                "scope": scope,
+                "source": source_label,
+                "path": str(skill_md),
+                "dir_path": str(chosen_dir),
+                "is_builtin": is_builtin,
+            }
+            if chosen_ver:
+                entry["version"] = chosen_ver
+            found.append(entry)
+            seen_names.add(meta["name"])
+        except Exception as exc:
+            logger.debug("Skipping invalid %s skill %s: %s", scope, d.name, exc)
+    return found
+
+
 def discover_skills(workspace_dir: Optional[str] = None, include_builtin: bool = False) -> list[dict[str, Any]]:
-    skills = []
-    seen_names = set()
+    skills: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
 
-    # 1. Global Skills: ~/.gemini/config/skills/
-    if GLOBAL_SKILLS_DIR.exists():
-        for d in sorted(GLOBAL_SKILLS_DIR.iterdir()):
-            if d.is_dir() and (d / "SKILL.md").exists():
-                try:
-                    meta, _ = parse_skill_frontmatter((d / "SKILL.md").read_text(encoding="utf-8"))
-                    skills.append({
-                        "name": meta["name"],
-                        "folder_name": d.name,
-                        "description": meta["description"],
-                        "scope": "global",
-                        "path": str(d / "SKILL.md"),
-                        "dir_path": str(d),
-                        "is_builtin": False,
-                    })
-                    seen_names.add(meta["name"])
-                except Exception as exc:
-                    logger.debug("Skipping invalid global skill %s: %s", d.name, exc)
-
-    # 2. Workspace Skills: <workspace>/.agents/skills/
+    # Precedence matching agy >= 1.5.16:
+    # 1. Workspace (<ws>/.agents/skills/)
     if workspace_dir and Path(workspace_dir).is_dir():
-        ws_skills = Path(workspace_dir) / ".agents" / "skills"
-        if ws_skills.exists():
-            for d in sorted(ws_skills.iterdir()):
-                if d.is_dir() and (d / "SKILL.md").exists():
-                    try:
-                        meta, _ = parse_skill_frontmatter((d / "SKILL.md").read_text(encoding="utf-8"))
-                        skills.append({
-                            "name": meta["name"],
-                            "folder_name": d.name,
-                            "description": meta["description"],
-                            "scope": "workspace",
-                            "path": str(d / "SKILL.md"),
-                            "dir_path": str(d),
-                            "is_builtin": False,
-                        })
-                        seen_names.add(meta["name"])
-                    except Exception as exc:
-                        logger.debug("Skipping invalid workspace skill %s: %s", d.name, exc)
+        ws_path = Path(workspace_dir)
+        ws_boundary = os.path.realpath(str(_find_git_root(ws_path) or ws_path.resolve()))
+        skills.extend(
+            _scan_skills_root(
+                ws_path / ".agents" / "skills",
+                scope="workspace",
+                source_label=".agents/skills",
+                is_builtin=False,
+                seen_names=seen_names,
+                ws_boundary_real=ws_boundary,
+            )
+        )
 
-    # 3. Builtin Skills: ~/.gemini/antigravity-cli/builtin/skills/
-    if include_builtin and BUILTIN_SKILLS_DIR.exists():
-        for d in sorted(BUILTIN_SKILLS_DIR.iterdir()):
-            if d.is_dir() and (d / "SKILL.md").exists():
-                try:
-                    meta, _ = parse_skill_frontmatter((d / "SKILL.md").read_text(encoding="utf-8"))
-                    if meta["name"] not in seen_names:
-                        skills.append({
-                            "name": meta["name"],
-                            "folder_name": d.name,
-                            "description": meta["description"],
-                            "scope": "builtin",
-                            "path": str(d / "SKILL.md"),
-                            "dir_path": str(d),
-                            "is_builtin": True,
-                        })
-                except Exception as exc:
-                    logger.debug("Skipping invalid builtin skill %s: %s", d.name, exc)
+    # 2. User Primary (~/.gemini/config/skills/)
+    skills.extend(
+        _scan_skills_root(
+            GLOBAL_SKILLS_DIR,
+            scope="global",
+            source_label="~/.gemini/config/skills",
+            is_builtin=False,
+            seen_names=seen_names,
+        )
+    )
+
+    # 3. User Cross-Tool (~/.agents/skills/)
+    skills.extend(
+        _scan_skills_root(
+            CROSS_TOOL_SKILLS_DIR,
+            scope="global",
+            source_label="~/.agents/skills",
+            is_builtin=False,
+            seen_names=seen_names,
+        )
+    )
+
+    # 4. Builtin Skills (~/.gemini/antigravity-cli/builtin/skills/)
+    if include_builtin:
+        skills.extend(
+            _scan_skills_root(
+                BUILTIN_SKILLS_DIR,
+                scope="builtin",
+                source_label="builtin",
+                is_builtin=True,
+                seen_names=seen_names,
+            )
+        )
 
     return [
         s for s in skills
@@ -1727,42 +1863,78 @@ def discover_skills(workspace_dir: Optional[str] = None, include_builtin: bool =
 
 
 def get_skill_content(target_path: str, workspace_dir: Optional[str] = None) -> str:
-    allowed_roots = [str(GLOBAL_SKILLS_DIR), str(BUILTIN_SKILLS_DIR)]
+    allowed_roots = [str(GLOBAL_SKILLS_DIR), str(CROSS_TOOL_SKILLS_DIR), str(BUILTIN_SKILLS_DIR)]
+    ws_skills_real: Optional[str] = None
+    ws_boundary_real: Optional[str] = None
     if workspace_dir and Path(workspace_dir).is_dir():
-        allowed_roots.append(str(Path(workspace_dir) / ".agents" / "skills"))
+        ws_path = Path(workspace_dir)
+        ws_skills = ws_path / ".agents" / "skills"
+        allowed_roots.append(str(ws_skills))
+        ws_skills_real = os.path.realpath(str(ws_skills))
+        ws_boundary_real = os.path.realpath(str(_find_git_root(ws_path) or ws_path.resolve()))
     real_path = os.path.realpath(target_path)
-    if Path(real_path).parent.name in PROTECTED_SYSTEM_SKILLS:
-        raise PermissionError(f"Protected system skills cannot be edited")
+    parent_name = Path(real_path).parent.name
+    grandparent_name = Path(real_path).parent.parent.name
+    if parent_name in PROTECTED_SYSTEM_SKILLS or grandparent_name in PROTECTED_SYSTEM_SKILLS:
+        raise PermissionError("Protected system skills cannot be edited")
     is_allowed = False
     for r in allowed_roots:
-        if real_path.startswith(os.path.realpath(r)):
+        real_root = os.path.realpath(r)
+        if _is_within_root(real_path, real_root):
+            if ws_skills_real and real_root == ws_skills_real and ws_boundary_real:
+                if not _is_within_root(real_path, ws_boundary_real):
+                    continue
             is_allowed = True
             break
-    if not is_allowed or not os.path.isfile(real_path) or not real_path.endswith("SKILL.md"):
+    if not is_allowed or not os.path.isfile(real_path) or os.path.basename(real_path) != "SKILL.md":
         raise PermissionError(f"Unauthorized path access: {target_path}")
     return Path(real_path).read_text(encoding="utf-8")
 
 
-def save_skill(name: str, scope: str, content: str, workspace_dir: Optional[str] = None) -> dict[str, Any]:
+def _is_protected_skill_path(safe_dir: str) -> bool:
+    p = Path(safe_dir)
+    return p.name in PROTECTED_SYSTEM_SKILLS or p.parent.name in PROTECTED_SYSTEM_SKILLS
+
+
+def save_skill(
+    name: str,
+    scope: str,
+    content: str,
+    workspace_dir: Optional[str] = None,
+    target_path: Optional[str] = None,
+) -> dict[str, Any]:
     meta, _ = parse_skill_frontmatter(content)
     slug = meta["name"]
     if slug in PROTECTED_SYSTEM_SKILLS or name in PROTECTED_SYSTEM_SKILLS:
         raise PermissionError(f"Cannot overwrite protected system skill '{slug}'")
-    if scope.lower() == "workspace":
-        if not workspace_dir or not Path(workspace_dir).is_dir():
-            raise ValueError("No active workspace selected for workspace skill")
-        root = Path(workspace_dir) / ".agents" / "skills"
-    else:
-        root = GLOBAL_SKILLS_DIR
 
-    allowed_roots = [str(GLOBAL_SKILLS_DIR)]
+    allowed_roots = [str(GLOBAL_SKILLS_DIR), str(CROSS_TOOL_SKILLS_DIR)]
+    ws_skills_real: Optional[str] = None
     if workspace_dir and Path(workspace_dir).is_dir():
-        allowed_roots.append(str(Path(workspace_dir) / ".agents" / "skills"))
+        ws_skills = Path(workspace_dir) / ".agents" / "skills"
+        allowed_roots.append(str(ws_skills))
+        ws_skills_real = os.path.realpath(str(ws_skills))
 
-    root.mkdir(parents=True, exist_ok=True)
-    target_dir = root / slug
-    safe_dir = resolve_safe_skill_dir(str(target_dir), allowed_roots)
-    if Path(safe_dir).name in PROTECTED_SYSTEM_SKILLS:
+    if target_path and str(target_path).strip():
+        safe_dir = resolve_safe_skill_dir(str(target_path).strip(), allowed_roots, workspace_dir=workspace_dir)
+        out_scope = "Workspace" if (ws_skills_real and _is_within_root(safe_dir, ws_skills_real)) else "Global"
+    else:
+        scope_l = scope.lower()
+        if scope_l == "workspace":
+            if not workspace_dir or not Path(workspace_dir).is_dir():
+                raise ValueError("No active workspace selected for workspace skill")
+            root = Path(workspace_dir) / ".agents" / "skills"
+            out_scope = "Workspace"
+        elif scope_l == "global_agents":
+            root = CROSS_TOOL_SKILLS_DIR
+            out_scope = "Global"
+        else:
+            root = GLOBAL_SKILLS_DIR
+            out_scope = "Global"
+        root.mkdir(parents=True, exist_ok=True)
+        safe_dir = resolve_safe_skill_dir(str(root / slug), allowed_roots, workspace_dir=workspace_dir)
+
+    if _is_protected_skill_path(safe_dir):
         raise PermissionError(f"Cannot overwrite protected system skill '{Path(safe_dir).name}'")
     os.makedirs(safe_dir, exist_ok=True)
     target_skill_file = Path(safe_dir) / "SKILL.md"
@@ -1770,18 +1942,18 @@ def save_skill(name: str, scope: str, content: str, workspace_dir: Optional[str]
     return {
         "name": slug,
         "description": meta["description"],
-        "scope": "Workspace" if scope.lower() == "workspace" else "Global",
+        "scope": out_scope,
         "path": str(target_skill_file),
         "dir_path": safe_dir,
     }
 
 
 def delete_skill(target_path: str, workspace_dir: Optional[str] = None) -> bool:
-    allowed_roots = [str(GLOBAL_SKILLS_DIR)]
+    allowed_roots = [str(GLOBAL_SKILLS_DIR), str(CROSS_TOOL_SKILLS_DIR)]
     if workspace_dir and Path(workspace_dir).is_dir():
         allowed_roots.append(str(Path(workspace_dir) / ".agents" / "skills"))
-    safe_dir = resolve_safe_skill_dir(target_path, allowed_roots)
-    if Path(safe_dir).name in PROTECTED_SYSTEM_SKILLS:
+    safe_dir = resolve_safe_skill_dir(target_path, allowed_roots, workspace_dir=workspace_dir)
+    if _is_protected_skill_path(safe_dir):
         raise PermissionError(f"Cannot delete protected system skill '{Path(safe_dir).name}'")
     if os.path.exists(safe_dir) and os.path.isdir(safe_dir):
         shutil.rmtree(safe_dir)
@@ -3238,7 +3410,7 @@ GLIBC_LIB_DIR = USR_DIR / "glibc" / "lib"
 GOOGLE_AGY_MANIFEST_URL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json"
 GOOGLE_GCS_URL_PREFIX = "https://storage.googleapis.com/antigravity-public/antigravity-cli/"
 
-AGY_MIN_VERSION = os.environ.get("AGY_MIN_VERSION", "1.5.1")
+AGY_MIN_VERSION = os.environ.get("AGY_MIN_VERSION", "1.6.6")
 CURRENT_ENGINE_COMPAT_EPOCH = int(os.environ.get("ENGINE_COMPAT_EPOCH", "1"))
 FORCE_ENGINE_UPDATE = os.environ.get("FORCE_ENGINE_UPDATE", "false").lower() == "true"
 
@@ -3309,9 +3481,14 @@ def apply_android_compatibility_patches(data: bytearray) -> tuple[bool, str, dic
         "words": word_count,
         "fac": fac_count,
     }
-    patched = (ubfx_count > 0 or lsl_count > 0 or mmap_count > 0 or word_count > 0 or fac_count > 0)
-    if not patched:
-        return False, "No VA39 or syscall patch patterns matched in binary", stats
+    required_cats = ("ubfx", "lsl", "mmap", "words", "fac")
+    missing_cats = [k for k in required_cats if stats[k] <= 0]
+    if missing_cats:
+        return (
+            False,
+            f"VA39/seccomp patch categories missing ({', '.join(missing_cats)}); patch_stats={stats}",
+            stats,
+        )
     return True, "", stats
 
 
@@ -3441,6 +3618,7 @@ async def install_or_update_engine(
     tag_name: Optional[str] = None,
     expected_sha512: Optional[str] = None,
     broadcast_callback: Optional[Any] = None,
+    post_swap_callback: Optional[Any] = None,
 ) -> dict[str, Any]:
     if _engine_install_lock.locked():
         return {"status": "busy", "message": "Engine download/installation is already in progress"}
@@ -3453,11 +3631,22 @@ async def install_or_update_engine(
             download_url = chk["download_url"]
             tag_name = chk.get("latest_version")
             expected_sha512 = chk.get("sha512")
+        elif not (expected_sha512 and str(expected_sha512).strip()):
+            chk = await check_engine_updates()
+            if chk.get("status") == "ok" and chk.get("download_url") == download_url:
+                expected_sha512 = chk.get("sha512")
 
         if not download_url.startswith(GOOGLE_GCS_URL_PREFIX):
             return {
                 "status": "error",
                 "message": f"Untrusted engine download URL: must start with {GOOGLE_GCS_URL_PREFIX}",
+            }
+
+        expected_sha512 = str(expected_sha512 or "").strip().lower()
+        if not expected_sha512:
+            return {
+                "status": "error",
+                "message": "Missing expected SHA-512 checksum from official Google manifest",
             }
 
         async def _notify(phase: str, pct: int, message: str = "", **kwargs: Any) -> None:
@@ -3527,9 +3716,9 @@ async def install_or_update_engine(
                                     loop,
                                 )
 
-                # Verify SHA-512 checksum if provided
+                # Mandatory SHA-512 checksum verification (fail closed)
                 computed_hash = hasher.hexdigest().lower()
-                if expected_sha512 and computed_hash != expected_sha512.lower():
+                if not expected_sha512 or computed_hash != expected_sha512:
                     return False, f"SHA-512 verification failed: expected {expected_sha512[:16]}..., got {computed_hash[:16]}...", ""
 
                 # Extract "antigravity" binary safely (PEP 706)
@@ -3587,18 +3776,29 @@ async def install_or_update_engine(
                     err = res.stderr.strip() or f"Process exited with code {res.returncode}"
                     return False, f"Dry-run verification failed: {err}", ""
 
-                discovered_ver = res.stdout.strip()
+                m_ver = re.search(r"\b([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b", res.stdout or "")
+                if not m_ver:
+                    return False, f"Dry-run returned unparseable version: {res.stdout!r}", ""
+                discovered_ver = m_ver.group(1)
+                if _parse_semver(discovered_ver) < _parse_semver(AGY_MIN_VERSION):
+                    return False, f"Downloaded engine v{discovered_ver} is below required minimum v{AGY_MIN_VERSION}", ""
 
-                # Atomic swap into target location
-                if ENGINE_BIN.exists():
-                    try:
-                        ENGINE_BIN.unlink(missing_ok=True)
-                    except Exception:
-                        pass
-                staged_patched.rename(ENGINE_BIN)
+                smoke = subprocess.run(
+                    [str(GLIBC_LD_PATH), "--library-path", str(GLIBC_LIB_DIR), str(staged_patched), "acp", "--help"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    env=_clean_glibc_env(),
+                )
+                if smoke.returncode != 0:
+                    smoke_err = (smoke.stderr or smoke.stdout or "").strip() or f"exit code {smoke.returncode}"
+                    return False, f"Secondary ACP smoke check failed: {smoke_err}", ""
+
+                # Single atomic swap into target location (no pre-unlink)
+                os.replace(staged_patched, ENGINE_BIN)
                 os.chmod(ENGINE_BIN, 0o755)
 
-                # Write metadata
+                # Write metadata atomically
                 meta = {
                     "version": discovered_ver,
                     "compat_epoch": CURRENT_ENGINE_COMPAT_EPOCH,
@@ -3606,10 +3806,7 @@ async def install_or_update_engine(
                     "source": "google_direct_va39",
                     "patch_stats": patch_stats,
                 }
-                ENGINE_VERSION_FILE.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-
-                # Clean staging archive
-                shutil.rmtree(ENGINE_STAGING_DIR, ignore_errors=True)
+                atomic_write_secure(str(ENGINE_VERSION_FILE), json.dumps(meta, indent=2) + "\n", mode=0o644)
 
                 return True, "", discovered_ver
 
@@ -3617,6 +3814,8 @@ async def install_or_update_engine(
                 logger.exception("Engine installation failed")
                 return False, str(ex), ""
             finally:
+                # Always remove staging artifacts (even on failure) BEFORE re-locking ENGINE_OPT_DIR to 0o555
+                shutil.rmtree(ENGINE_STAGING_DIR, ignore_errors=True)
                 # VFS Hardening (ARGON-01): protect directory from untrusted deletions
                 if ENGINE_BIN.exists():
                     try:
@@ -3626,6 +3825,12 @@ async def install_or_update_engine(
 
         ok, err_msg, final_ver = await asyncio.to_thread(_do_download_and_patch)
         if ok:
+            invalidate_agy_version_cache()
+            if post_swap_callback:
+                try:
+                    await post_swap_callback()
+                except Exception as exc:
+                    logger.warning("Post-engine-swap callback warning: %s", exc)
             await _notify("ready", 100, f"Antigravity CLI engine v{final_ver} ready!", version=final_ver)
             return {"status": "ok", "version": final_ver}
         else:
@@ -4240,16 +4445,49 @@ def run_storage_cleanup_sync(mode: str = "auto", active_cids: Optional[set[str]]
             ):
                 freed_breakdown["logs_and_tmp"] += _remove_path_bytes(child)
 
-    # 2. Orphaned brain dirs, dangling WALs, and idle SQLite WAL checkpoints
+    # 2. Orphaned brain dirs, ghost/empty-stub sessions, dangling WALs, and idle SQLite WAL checkpoints
     known_summary_cids: set[str] = set()
     summaries_read_ok = True
+    protected_org_cids = _get_protected_org_cids()
+    cleanup_ghost_cids: list[str] = []
     if SUMMARIES_DB.exists():
         conn: Optional[sqlite3.Connection] = None
         try:
             conn = sqlite3.connect(str(SUMMARIES_DB), timeout=2.0)
-            for (cid_val,) in conn.execute("SELECT conversation_id FROM conversation_summaries"):
-                if cid_val:
-                    known_summary_cids.add(str(cid_val))
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(conversation_summaries)").fetchall()}
+            has_ntl = "non_top_level" in cols
+            sel_cols = "conversation_id, title, preview, step_count, last_modified_time" + (", non_top_level" if has_ntl else ", 0")
+            for row in conn.execute(f"SELECT {sel_cols} FROM conversation_summaries").fetchall():
+                cid_val = row[0]
+                if not cid_val:
+                    continue
+                cid_str = str(cid_val)
+                known_summary_cids.add(cid_str)
+                is_ghost, _reason = _is_ghost_or_empty_stub(
+                    cid_str,
+                    step_count=row[3] or 0,
+                    title=row[1] or "",
+                    preview=row[2] or "",
+                    last_modified_time=row[4] or "",
+                    non_top_level=row[5] or 0,
+                    active_cids=active_set,
+                    protected_cids=protected_org_cids,
+                    min_age_sec=600.0,
+                )
+                if is_ghost:
+                    cleanup_ghost_cids.append(cid_str)
+            if cleanup_ghost_cids:
+                with conn:
+                    for g_cid in cleanup_ghost_cids:
+                        conn.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (g_cid,))
+                        try:
+                            conn.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (g_cid,))
+                        except sqlite3.OperationalError:
+                            pass
+                for g_cid in cleanup_ghost_cids:
+                    freed_breakdown["orphans_and_wal"] += _remove_ghost_disk_files(g_cid)
+                    known_summary_cids.discard(g_cid)
+                _prune_cids_from_proto_stores(cleanup_ghost_cids)
         except Exception:
             summaries_read_ok = False
         finally:
@@ -4258,6 +4496,27 @@ def run_storage_cleanup_sync(mode: str = "auto", active_cids: Optional[set[str]]
                     conn.close()
                 except Exception:
                     pass
+
+    if summaries_read_ok and CONVERSATIONS_DIR.is_dir():
+        orphan_db_min_age = 3600 if is_deep else 86400
+        for db_file in list(CONVERSATIONS_DIR.glob("*.db")):
+            cid = db_file.stem
+            if cid in active_set or cid in known_summary_cids or cid in protected_org_cids:
+                continue
+            try:
+                st = db_file.stat()
+                if st.st_size > 512 * 1024 or (now - st.st_mtime) < orphan_db_min_age:
+                    continue
+            except OSError:
+                continue
+            tx_file = BRAIN_DIR / cid / ".system_generated" / "logs" / "transcript.jsonl"
+            try:
+                if tx_file.is_file() and tx_file.stat().st_size > 0:
+                    continue
+            except OSError:
+                pass
+            if _is_empty_sqlite_steps_db(db_file):
+                freed_breakdown["orphans_and_wal"] += _remove_ghost_disk_files(cid)
 
     if summaries_read_ok and BRAIN_DIR.is_dir():
         orphan_min_age = 3600 if is_deep else 86400
@@ -5565,33 +5824,52 @@ class AntigravityStorageEngine:
         except Exception:
             pass
 
-    def purge_all_ghost_sessions(self) -> list[str]:
+    def purge_all_ghost_sessions(self, active_cids: Optional[set[str]] = None) -> list[str]:
         """Scans SQLite and Protobuf summaries stores, permanently pruning any orphan/ghost
-        sessions that lack on-disk trajectory databases and brain log directories.
+        sessions (missing DB + missing transcript, or aged empty zero-step shells).
         """
         ghost_cids: list[str] = []
+        protected_cids = _get_protected_org_cids()
+        active_set = active_cids or set()
         if SUMMARIES_DB.exists():
             try:
                 conn = sqlite3.connect(SUMMARIES_DB, timeout=5.0)
                 cur = conn.cursor()
-                cur.execute("SELECT conversation_id FROM conversation_summaries")
+                cols = {r[1] for r in cur.execute("PRAGMA table_info(conversation_summaries)").fetchall()}
+                has_ntl = "non_top_level" in cols
+                sel_cols = "conversation_id, title, preview, step_count, last_modified_time" + (", non_top_level" if has_ntl else ", 0")
+                cur.execute(f"SELECT {sel_cols} FROM conversation_summaries")
                 for row in cur.fetchall():
                     cid = row[0]
                     if not cid:
                         continue
-                    conv_db = CONVERSATIONS_DIR / f"{cid}.db"
-                    brain_dir = BRAIN_DIR / cid
-                    if not conv_db.exists() and not brain_dir.exists():
-                        ghost_cids.append(cid)
+                    is_ghost, _reason = _is_ghost_or_empty_stub(
+                        str(cid),
+                        step_count=row[3] or 0,
+                        title=row[1] or "",
+                        preview=row[2] or "",
+                        last_modified_time=row[4] or "",
+                        non_top_level=row[5] or 0,
+                        active_cids=active_set,
+                        protected_cids=protected_cids,
+                        min_age_sec=600.0,
+                    )
+                    if is_ghost:
+                        ghost_cids.append(str(cid))
                 if ghost_cids:
                     for g_cid in ghost_cids:
                         cur.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (g_cid,))
-                        cur.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (g_cid,))
+                        try:
+                            cur.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (g_cid,))
+                        except sqlite3.OperationalError:
+                            pass
                     conn.commit()
                     try:
                         conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
                     except Exception:
                         pass
+                    for g_cid in ghost_cids:
+                        _remove_ghost_disk_files(g_cid)
                 conn.close()
             except Exception as exc:
                 logger.warning("Error purging ghost sessions from SQLite: %s", exc)
@@ -5643,8 +5921,9 @@ class AntigravityStorageEngine:
                             sub_cid = sub.read(sub_len).decode("ascii", "replace") if sub_len else ""
                         if sub_cid:
                             conv_db = CONVERSATIONS_DIR / f"{sub_cid}.db"
-                            brain_dir = BRAIN_DIR / sub_cid
-                            if not conv_db.exists() and not brain_dir.exists():
+                            transcript_file = BRAIN_DIR / sub_cid / ".system_generated" / "logs" / "transcript.jsonl"
+                            has_tx = transcript_file.is_file() and transcript_file.stat().st_size > 0
+                            if sub_cid not in protected_cids and (sub_cid in ghost_cids or (not conv_db.exists() and not has_tx)):
                                 pruned = True
                                 if sub_cid not in ghost_cids:
                                     ghost_cids.append(sub_cid)
@@ -5744,7 +6023,12 @@ class AntigravityStorageEngine:
         # 5. Last resort identifier
         return f"Session {cid[:8]}"
 
-    def list_conversations(self, search_query: str = "", limit: int = 100) -> list[dict[str, Any]]:
+    def list_conversations(
+        self,
+        search_query: str = "",
+        limit: int = 100,
+        active_cids: Optional[set[str]] = None,
+    ) -> list[dict[str, Any]]:
         if not SUMMARIES_DB.exists():
             return []
 
@@ -5755,49 +6039,63 @@ class AntigravityStorageEngine:
             conn = sqlite3.connect(uri, uri=True, timeout=2.0)
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-
+            cols = {r[1] for r in cursor.execute("PRAGMA table_info(conversation_summaries)").fetchall()}
+            has_ntl = "non_top_level" in cols
+            ntl_expr = "non_top_level" if has_ntl else "0 AS non_top_level"
+            where_parts: list[str] = []
+            sql_params: list[Any] = []
+            if has_ntl:
+                where_parts.append("COALESCE(non_top_level, 0) = 0")
             if search_query.strip():
                 q = f"%{search_query.strip()}%"
-                cursor.execute(
-                    """
-                    SELECT conversation_id, title, preview, step_count,
-                           last_modified_time, workspace_uris, status,
-                           project_id, agent_name, group_id
-                    FROM conversation_summaries
-                    WHERE title LIKE ? OR preview LIKE ? OR conversation_id LIKE ?
-                    ORDER BY datetime(last_modified_time) DESC
-                    LIMIT ?
-                    """,
-                    (q, q, q, limit),
-                )
-            else:
-                cursor.execute(
-                    """
-                    SELECT conversation_id, title, preview, step_count,
-                           last_modified_time, workspace_uris, status,
-                           project_id, agent_name, group_id
-                    FROM conversation_summaries
-                    ORDER BY datetime(last_modified_time) DESC
-                    LIMIT ?
-                    """,
-                    (limit,),
-                )
+                where_parts.append("(title LIKE ? OR preview LIKE ? OR conversation_id LIKE ?)")
+                sql_params.extend([q, q, q])
+            where_sql = f"WHERE {' AND '.join(where_parts)}" if where_parts else ""
+            sql_params.append(limit)
+            cursor.execute(
+                f"""
+                SELECT conversation_id, title, preview, step_count,
+                       last_modified_time, workspace_uris, status,
+                       project_id, agent_name, group_id, {ntl_expr}
+                FROM conversation_summaries
+                {where_sql}
+                ORDER BY datetime(last_modified_time) DESC
+                LIMIT ?
+                """,
+                tuple(sql_params),
+            )
 
             app_settings = load_app_settings()
             session_workspaces = app_settings.get("session_workspaces", {})
+            protected_cids = _get_protected_org_cids(app_settings)
+            active_set = active_cids or set()
 
             ghost_cids: list[str] = []
             for row in cursor.fetchall():
                 cid = row["conversation_id"]
-                # Invariant: A session must possess an on-disk trajectory database or brain log directory.
-                # Phantom records resurrected by agy summary store reconciliation lack both and are ignored.
-                conv_db = CONVERSATIONS_DIR / f"{cid}.db"
-                brain_dir = BRAIN_DIR / cid
-                if not conv_db.exists() and not brain_dir.exists():
+                non_top_level = int(row["non_top_level"] or 0)
+                if non_top_level == 1:
+                    # Subagents/workers live in the subagent strip, never sidebar or ghost sweeps
+                    continue
+                is_ghost, _reason = _is_ghost_or_empty_stub(
+                    cid,
+                    step_count=row["step_count"] or 0,
+                    title=row["title"] or "",
+                    preview=row["preview"] or "",
+                    last_modified_time=row["last_modified_time"] or "",
+                    non_top_level=non_top_level,
+                    active_cids=active_set,
+                    protected_cids=protected_cids,
+                    min_age_sec=600.0,
+                )
+                if is_ghost:
                     ghost_cids.append(cid)
                     continue
 
                 effective_title = self._resolve_session_title(row)
+                last_mod = row["last_modified_time"] or ""
+                if _is_zero_or_invalid_timestamp(last_mod):
+                    last_mod = _fallback_mtime_iso(cid)
 
                 workspaces: list[str] = []
                 if cid in session_workspaces and Path(session_workspaces[cid]).is_dir():
@@ -5818,7 +6116,7 @@ class AntigravityStorageEngine:
                         "title": effective_title,
                         "preview": row["preview"] or "",
                         "step_count": row["step_count"] or 0,
-                        "last_modified_time": row["last_modified_time"] or "",
+                        "last_modified_time": last_mod,
                         "workspaces": workspaces,
                         "status": row["status"] or "CASCADE_RUN_STATUS_IDLE",
                         "project_id": row["project_id"] or "",
@@ -5833,10 +6131,14 @@ class AntigravityStorageEngine:
                     with conn_rw:
                         for g_cid in ghost_cids:
                             conn_rw.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (g_cid,))
-                            conn_rw.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (g_cid,))
+                            try:
+                                conn_rw.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (g_cid,))
+                            except sqlite3.OperationalError:
+                                pass
                     conn_rw.close()
                     for g_cid in ghost_cids:
-                        self._prune_conversation_from_proto_stores(g_cid)
+                        _remove_ghost_disk_files(g_cid)
+                    _prune_cids_from_proto_stores(ghost_cids)
                 except Exception:
                     pass
 
@@ -6006,117 +6308,21 @@ class AntigravityStorageEngine:
             except Exception:
                 pass
 
-        # 5. Persist mapping in app_settings.json
+        # 5. Persist mapping in app_settings.json atomically
         try:
-            settings = load_app_settings()
-            sw = settings.get("session_workspaces", {})
-            sw[cid] = clean_path
-            settings["session_workspaces"] = sw
-            save_app_settings(settings)
+            def _mut_ws(cur: dict[str, Any]) -> None:
+                sw = dict(cur.get("session_workspaces") or {})
+                sw[cid] = clean_path
+                cur["session_workspaces"] = sw
+            update_app_settings(_mut_ws)
         except Exception:
             pass
 
         return True
 
     def _prune_conversation_from_proto_stores(self, cid: str) -> None:
-        """Prunes conversation record from protobuf summaries stores (jetbox_summaries_proto.pb, agyhub_summaries_proto.pb).
-        This is essential because agy CLI background reconciliation reads these proto files on startup
-        and restores any deleted sessions back into conversation_summaries.db.
-        """
-        for filename in ("jetbox_summaries_proto.pb", "agyhub_summaries_proto.pb"):
-            pb_path = GEMINI_DIR / filename
-            if not pb_path.exists():
-                continue
-            try:
-                data = pb_path.read_bytes()
-                cid_bytes = cid.encode("ascii")
-                if cid_bytes not in data:
-                    continue
-
-                def _rv(stream: io.BytesIO) -> Optional[int]:
-                    res, shift = 0, 0
-                    while True:
-                        b = stream.read(1)
-                        if not b:
-                            return None
-                        byte = b[0]
-                        res |= (byte & 0x7F) << shift
-                        if not (byte & 0x80):
-                            return res
-                        shift += 7
-
-                def _encode_varint(val: int) -> bytes:
-                    res = bytearray()
-                    while val > 0x7F:
-                        res.append((val & 0x7F) | 0x80)
-                        val >>= 7
-                    res.append(val & 0x7F)
-                    return bytes(res)
-
-                s = io.BytesIO(data)
-                new_data = bytearray()
-                pruned = False
-                while s.tell() < len(data):
-                    tag = _rv(s)
-                    if tag is None:
-                        break
-                    wire = tag & 0x7
-                    if wire == 2:
-                        length = _rv(s)
-                        if length is None:
-                            break
-                        rec_content = s.read(length)
-                        # Inspect first subfield for conversation ID
-                        sub = io.BytesIO(rec_content)
-                        sub_tag = _rv(sub)
-                        if sub_tag is not None and (sub_tag >> 3) == 1 and (sub_tag & 0x7) == 2:
-                            sub_len = _rv(sub)
-                            sub_cid = sub.read(sub_len).decode("ascii", "replace") if sub_len else ""
-                            if sub_cid == cid or cid_bytes in rec_content:
-                                pruned = True
-                                continue
-                        elif cid_bytes in rec_content:
-                            pruned = True
-                            continue
-
-                        new_data.extend(_encode_varint(tag))
-                        new_data.extend(_encode_varint(length))
-                        new_data.extend(rec_content)
-                    elif wire == 0:
-                        val = _rv(s)
-                        if val is None:
-                            break
-                        new_data.extend(_encode_varint(tag))
-                        new_data.extend(_encode_varint(val))
-                    elif wire == 1:
-                        fixed64 = s.read(8)
-                        if len(fixed64) < 8:
-                            break
-                        new_data.extend(_encode_varint(tag))
-                        new_data.extend(fixed64)
-                    elif wire == 5:
-                        fixed32 = s.read(4)
-                        if len(fixed32) < 4:
-                            break
-                        new_data.extend(_encode_varint(tag))
-                        new_data.extend(fixed32)
-                    else:
-                        break
-
-                if pruned:
-                    tmp_pb = pb_path.with_suffix(pb_path.suffix + ".tmp")
-                    tmp_pb.write_bytes(bytes(new_data))
-                    os.replace(tmp_pb, pb_path)
-                    logger.info("Pruned session %s from %s", cid, filename)
-            except Exception as exc:
-                logger.warning("Failed pruning %s from %s: %s", cid, filename, exc)
-
-        # Clean up any lingering temporary proto files
-        for tmp_file in GEMINI_DIR.glob("*summaries_proto.pb*.tmp"):
-            try:
-                tmp_file.unlink()
-            except Exception:
-                pass
+        """Prunes conversation record from protobuf summaries stores (jetbox_summaries_proto.pb, agyhub_summaries_proto.pb)."""
+        _prune_cids_from_proto_stores([cid])
 
     def delete_conversation(self, conversation_id: str) -> bool:
         cid = conversation_id.strip()
@@ -6204,14 +6410,14 @@ class AntigravityStorageEngine:
                 except Exception:
                     pass
 
-            # 9. Remove from app_settings.json (session_workspaces)
+            # 9. Remove from app_settings.json (session_workspaces) atomically
             try:
-                settings = load_app_settings()
-                sw = settings.get("session_workspaces", {})
-                if cid in sw:
-                    del sw[cid]
-                    settings["session_workspaces"] = sw
-                    save_app_settings(settings)
+                def _mut_del_ws(cur: dict[str, Any]) -> None:
+                    sw = dict(cur.get("session_workspaces") or {})
+                    if cid in sw:
+                        sw.pop(cid, None)
+                        cur["session_workspaces"] = sw
+                update_app_settings(_mut_del_ws)
             except Exception:
                 pass
 
@@ -6974,6 +7180,360 @@ class TurnSnapshot:
             "start_time": self.start_time,
         }
 
+# ---------------------------------------------------------------------------
+# v1.10.0 Phase 1 Helpers (Ghost/Stub, Effort Resolution & Permission Safety)
+# ---------------------------------------------------------------------------
+
+def _is_zero_or_invalid_timestamp(ts: Any) -> bool:
+    if not ts:
+        return True
+    s = str(ts).strip()
+    if not s or s.startswith("0001-01-01") or s.startswith("0000-"):
+        return True
+    try:
+        dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00").replace(" ", "T"))
+        return dt.year < 2000
+    except Exception:
+        return True
+
+
+def _fallback_mtime_iso(cid: str) -> str:
+    candidates = [
+        CONVERSATIONS_DIR / f"{cid}.db",
+        BRAIN_DIR / cid / ".system_generated" / "logs" / "transcript.jsonl",
+        BRAIN_DIR / cid,
+    ]
+    for p in candidates:
+        try:
+            if p.exists():
+                mt = p.stat().st_mtime
+                dt = datetime.datetime.fromtimestamp(mt, tz=datetime.timezone.utc)
+                if dt.year >= 2000:
+                    return dt.strftime("%Y-%m-%d %H:%M:%S+00:00")
+        except OSError:
+            continue
+    return ""
+
+
+def _get_protected_org_cids(app_settings: Optional[dict[str, Any]] = None) -> set[str]:
+    cfg = app_settings if isinstance(app_settings, dict) else load_app_settings()
+    org = cfg.get("conversation_org")
+    if not isinstance(org, dict):
+        return set()
+    protected: set[str] = set()
+    for key in ("pinned", "starred"):
+        items = org.get(key)
+        if isinstance(items, list):
+            for cid in items:
+                if isinstance(cid, str) and cid:
+                    protected.add(cid)
+    return protected
+
+
+def _prune_cids_from_proto_stores(cids: list[str]) -> None:
+    """Prunes the given conversation IDs from jetbox/agyhub protobuf summary stores."""
+    targets = {str(c) for c in cids if c}
+    if not targets:
+        return
+    target_bytes = [c.encode("ascii", "ignore") for c in targets]
+
+    def _rv(stream: io.BytesIO) -> Optional[int]:
+        res, shift = 0, 0
+        while True:
+            b = stream.read(1)
+            if not b:
+                return None
+            byte = b[0]
+            res |= (byte & 0x7F) << shift
+            if not (byte & 0x80):
+                return res
+            shift += 7
+
+    def _enc(val: int) -> bytes:
+        res = bytearray()
+        while val > 0x7F:
+            res.append((val & 0x7F) | 0x80)
+            val >>= 7
+        res.append(val & 0x7F)
+        return bytes(res)
+
+    for filename in ("jetbox_summaries_proto.pb", "agyhub_summaries_proto.pb"):
+        pb_path = GEMINI_DIR / filename
+        if not pb_path.exists():
+            continue
+        try:
+            data = pb_path.read_bytes()
+            if not any(tb and tb in data for tb in target_bytes):
+                continue
+            s = io.BytesIO(data)
+            new_data = bytearray()
+            pruned = False
+            while s.tell() < len(data):
+                tag = _rv(s)
+                if tag is None:
+                    break
+                wire = tag & 0x7
+                if wire == 2:
+                    length = _rv(s)
+                    if length is None:
+                        break
+                    rec_content = s.read(length)
+                    sub = io.BytesIO(rec_content)
+                    sub_tag = _rv(sub)
+                    matched = False
+                    if sub_tag is not None and (sub_tag >> 3) == 1 and (sub_tag & 0x7) == 2:
+                        sub_len = _rv(sub)
+                        sub_cid = sub.read(sub_len).decode("ascii", "replace") if sub_len else ""
+                        if sub_cid in targets:
+                            matched = True
+                    if not matched and any(tb and tb in rec_content for tb in target_bytes):
+                        matched = True
+                    if matched:
+                        pruned = True
+                        continue
+                    new_data.extend(_enc(tag))
+                    new_data.extend(_enc(length))
+                    new_data.extend(rec_content)
+                elif wire == 0:
+                    val = _rv(s)
+                    if val is None:
+                        break
+                    new_data.extend(_enc(tag))
+                    new_data.extend(_enc(val))
+                elif wire == 1:
+                    fixed64 = s.read(8)
+                    if len(fixed64) < 8:
+                        break
+                    new_data.extend(_enc(tag))
+                    new_data.extend(fixed64)
+                elif wire == 5:
+                    fixed32 = s.read(4)
+                    if len(fixed32) < 4:
+                        break
+                    new_data.extend(_enc(tag))
+                    new_data.extend(fixed32)
+                else:
+                    break
+            if pruned:
+                tmp_pb = pb_path.with_suffix(f"{pb_path.suffix}.tmp.{os.getpid()}.{threading.get_ident()}")
+                tmp_pb.write_bytes(bytes(new_data))
+                os.replace(tmp_pb, pb_path)
+                logger.info("Pruned %d session(s) from %s", len(targets), filename)
+        except Exception as exc:
+            logger.warning("Failed pruning proto store %s: %s", filename, exc)
+
+    for tmp_file in GEMINI_DIR.glob("*summaries_proto.pb*.tmp*"):
+        try:
+            tmp_file.unlink()
+        except Exception:
+            pass
+
+
+def _remove_ghost_disk_files(cid: str) -> int:
+    freed = 0
+    for p_ext in (".db", ".db-wal", ".db-shm"):
+        p_file = CONVERSATIONS_DIR / f"{cid}{p_ext}"
+        if p_file.exists():
+            freed += _remove_path_bytes(p_file)
+    b_stub = BRAIN_DIR / cid
+    if b_stub.is_dir():
+        freed += _remove_path_bytes(b_stub)
+    return freed
+
+
+def _is_empty_sqlite_steps_db(db_path: Path) -> bool:
+    conn: Optional[sqlite3.Connection] = None
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "steps" not in tables:
+            return db_path.stat().st_size == 0
+        cnt = conn.execute("SELECT COUNT(*) FROM steps").fetchone()[0]
+        return int(cnt or 0) == 0
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _is_ghost_or_empty_stub(
+    cid: str,
+    step_count: int = 0,
+    title: str = "",
+    preview: str = "",
+    last_modified_time: str = "",
+    non_top_level: int = 0,
+    active_cids: Optional[set[str]] = None,
+    protected_cids: Optional[set[str]] = None,
+    min_age_sec: float = 600.0,
+    min_missing_age_sec: float = 60.0,
+) -> tuple[bool, str]:
+    if not cid:
+        return True, "empty_cid"
+    if active_cids and cid in active_cids:
+        return False, ""
+    if protected_cids and cid in protected_cids:
+        return False, ""
+    if int(non_top_level or 0) == 1:
+        # Subagents/workers can legitimately have zero last_user_input_time; never sweep as ghosts
+        return False, ""
+
+    conv_db = CONVERSATIONS_DIR / f"{cid}.db"
+    brain_dir = BRAIN_DIR / cid
+    transcript = brain_dir / ".system_generated" / "logs" / "transcript.jsonl"
+    try:
+        has_tx = transcript.is_file() and transcript.stat().st_size > 0
+    except OSError:
+        has_tx = False
+
+    if not conv_db.exists() and not has_tx:
+        if brain_dir.exists():
+            try:
+                if (time.time() - brain_dir.stat().st_mtime) < min_missing_age_sec:
+                    return False, ""
+            except OSError:
+                pass
+        return True, "missing_db_and_transcript"
+
+    if (
+        int(step_count or 0) == 0
+        and not (title or "").strip()
+        and not (preview or "").strip()
+        and _is_zero_or_invalid_timestamp(last_modified_time)
+        and not has_tx
+    ):
+        now = time.time()
+        mtimes: list[float] = []
+        for p in (conv_db, brain_dir):
+            try:
+                if p.exists():
+                    mtimes.append(p.stat().st_mtime)
+            except OSError:
+                pass
+        if mtimes and (now - max(mtimes)) >= min_age_sec:
+            return True, "empty_zero_step_shell"
+
+    return False, ""
+
+
+def _normalize_base_model(model_id: Optional[str]) -> str:
+    if not model_id:
+        return ""
+    return re.sub(r"-(low|medium|high|xhigh|max)$", "", str(model_id).strip(), flags=re.IGNORECASE)
+
+
+def resolve_family_effort(
+    model_id: Optional[str],
+    explicit_effort: Optional[str],
+    discovered_models: list[dict[str, Any]],
+) -> Optional[str]:
+    base_id = _normalize_base_model(model_id)
+    supported: list[str] = []
+    for dm in discovered_models or []:
+        if dm.get("id") == base_id:
+            supported = list(dm.get("supported_efforts") or [])
+            break
+
+    if explicit_effort is not None:
+        ef = str(explicit_effort).strip().lower()
+        if ef in VALID_EFFORTS:
+            if not supported or ef in supported:
+                return ef
+        return None
+
+    saved_map = load_app_settings().get("model_efforts")
+    if isinstance(saved_map, dict) and base_id in saved_map:
+        saved_ef = str(saved_map[base_id] or "").strip().lower()
+        if saved_ef in VALID_EFFORTS and (not supported or saved_ef in supported):
+            return saved_ef
+    return None
+
+
+def escape_untrusted_display(text: Any, max_len: int = 4000) -> str:
+    """Visibly escape tabs, CR, ANSI/control bytes, bidi/format chars, and replacement chars (agy 1.6.7 parity)."""
+    if text is None:
+        return ""
+    raw = str(text)
+    out: list[str] = []
+    for ch in raw:
+        code = ord(ch)
+        if ch == "\n":
+            out.append(ch)
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\r":
+            out.append("\\r")
+        elif code == 0x1B:
+            out.append("\\x1b")
+        elif code == 0xFFFD:
+            out.append("\\ufffd")
+        elif code < 0x20 or (0x7F <= code <= 0x9F):
+            out.append(f"\\x{code:02x}")
+        elif unicodedata.category(ch) == "Cf":
+            out.append(f"\\u{code:04x}")
+        else:
+            out.append(ch)
+        if len(out) >= max_len:
+            out.append("…")
+            break
+    return "".join(out)
+
+
+def classify_permission_options(options: list[dict[str, Any]]) -> dict[str, Any]:
+    """Classify ACP session/request_permission options strictly by kind (never assuming index 0 is allow)."""
+    normalized: list[dict[str, str]] = []
+    by_kind: dict[str, str] = {}
+    valid_ids: set[str] = set()
+    for opt in options or []:
+        if not isinstance(opt, dict):
+            continue
+        opt_id = str(opt.get("optionId") or "").strip()
+        if not opt_id:
+            continue
+        kind = str(opt.get("kind") or "").strip().lower()
+        name = escape_untrusted_display(opt.get("name") or opt_id, 120)
+        normalized.append({"optionId": opt_id, "name": name, "kind": kind})
+        valid_ids.add(opt_id)
+        if kind and kind not in by_kind:
+            by_kind[kind] = opt_id
+    return {"options": normalized, "by_kind": by_kind, "valid_ids": valid_ids}
+
+
+def _extract_permission_diffs(tool_call: dict[str, Any]) -> list[dict[str, str]]:
+    """Extract sanitized multi-edit diff previews from edit_file/replace_file_content tool requests."""
+    raw = tool_call.get("rawInput") or tool_call.get("args") or {}
+    if not isinstance(raw, dict):
+        return []
+    path = escape_untrusted_display(raw.get("Path") or raw.get("TargetFile") or raw.get("AbsolutePath") or raw.get("path") or "", 400)
+    diffs: list[dict[str, str]] = []
+    edits = raw.get("Edits")
+    if isinstance(edits, list):
+        for ed in edits[:20]:
+            if isinstance(ed, dict):
+                diffs.append({
+                    "path": path,
+                    "old_text": escape_untrusted_display(ed.get("Target", ""), 2000),
+                    "new_text": escape_untrusted_display(ed.get("Replacement", ""), 2000),
+                })
+    elif "Target" in raw or "Replacement" in raw:
+        diffs.append({
+            "path": path,
+            "old_text": escape_untrusted_display(raw.get("Target", ""), 2000),
+            "new_text": escape_untrusted_display(raw.get("Replacement", ""), 2000),
+        })
+    elif "old_string" in raw or "new_string" in raw:
+        diffs.append({
+            "path": path,
+            "old_text": escape_untrusted_display(raw.get("old_string", ""), 2000),
+            "new_text": escape_untrusted_display(raw.get("new_string", ""), 2000),
+        })
+    return diffs
+
+
 @dataclass
 class SessionExecutionContext:
     conversation_id: str
@@ -6983,7 +7543,7 @@ class SessionExecutionContext:
     active_prompt: str = ""
     model: str = "gemini-3.8-flash"
     mode: str = "default"
-    effort: str = "high"
+    effort: Optional[str] = None
     active_proc: Optional[asyncio.subprocess.Process] = None
     current_turn_id: Optional[str] = None
     spontaneous_turn_id: Optional[str] = None
@@ -7047,7 +7607,12 @@ class AgyProcessOrchestrator:
         settings = load_app_settings()
         self.default_model: Optional[str] = settings.get("default_model")
         self.default_mode: str = settings.get("default_mode", "default")
-        self.default_effort: str = settings.get("default_effort", "high")
+        saved_def_effort = settings.get("default_effort")
+        self.default_effort: Optional[str] = saved_def_effort if saved_def_effort in VALID_EFFORTS else None
+        self._pending_permissions: dict[str, dict[str, Any]] = {}
+        self._acp_applied_effort: dict[str, Optional[str]] = {}
+        self._acp_default_effort: dict[str, Optional[str]] = {}
+        self._needs_acp_recycle: bool = False
 
         # In-app Google Authentication lifecycle state
         self.is_authenticating: bool = False
@@ -7107,7 +7672,11 @@ class AgyProcessOrchestrator:
         self._stopped_by_user_tasks: set[str] = set()
 
     def get_all_sessions(self, search_query: str = "", limit: int = 100) -> list[dict[str, Any]]:
-        persisted = self.storage.list_conversations(search_query=search_query, limit=limit)
+        persisted = self.storage.list_conversations(
+            search_query=search_query,
+            limit=limit,
+            active_cids=set(self._sessions.keys()),
+        )
         persisted_cids = {p["conversation_id"] for p in persisted}
         active_entries = []
         for cid, ctx in self._sessions.items():
@@ -7146,15 +7715,16 @@ class AgyProcessOrchestrator:
                 return s.active_proc
         return None
 
-    def _active_view_defaults(self) -> tuple[str, str, str]:
+    def _active_view_defaults(self) -> tuple[str, str, Optional[str]]:
         """Return (model, mode, effort) from the active view session, persistent defaults, or dynamic discovery."""
         if self.active_view_cid and self.active_view_cid in self._sessions:
             v = self._sessions[self.active_view_cid]
             if v.model:
-                return v.model, v.mode or self.default_mode, v.effort or self.default_effort
+                return v.model, v.mode or self.default_mode, v.effort
 
         if self.default_model:
-            return self.default_model, self.default_mode, self.default_effort
+            eff = resolve_family_effort(self.default_model, self.default_effort, self.discovered_models)
+            return self.default_model, self.default_mode, eff
 
         settings = load_app_settings()
         saved_model = settings.get("default_model")
@@ -7162,8 +7732,7 @@ class AgyProcessOrchestrator:
         saved_mode = settings.get("default_mode")
         if saved_model:
             self.default_model = saved_model
-            if saved_effort:
-                self.default_effort = saved_effort
+            self.default_effort = resolve_family_effort(saved_model, saved_effort, self.discovered_models)
             if saved_mode:
                 self.default_mode = saved_mode
             return self.default_model, self.default_mode, self.default_effort
@@ -7264,7 +7833,7 @@ class AgyProcessOrchestrator:
             self._acp_loading_sessions.clear()
 
             try:
-                self.storage.purge_all_ghost_sessions()
+                self.storage.purge_all_ghost_sessions(active_cids=set(self._sessions.keys()))
             except Exception:
                 pass
 
@@ -7370,6 +7939,7 @@ class AgyProcessOrchestrator:
 
     async def close_acp_session(self, cid: str) -> None:
         """Closes and evicts a specific session from the agy acp daemon (ARGON-18-02)."""
+        self.cancel_pending_permissions(cid)
         acp_sid = self._acp_sessions.get(cid, cid)
         if not self.acp_proc or self.acp_proc.returncode is not None or not self._acp_initialized:
             self._acp_sessions.pop(cid, None)
@@ -7382,9 +7952,22 @@ class AgyProcessOrchestrator:
         finally:
             self._acp_sessions.pop(cid, None)
             self._acp_session_to_cid.pop(acp_sid, None)
+            self._acp_applied_effort.pop(acp_sid, None)
+            self._acp_default_effort.pop(acp_sid, None)
+
+    def _record_acp_default_effort(self, acp_sid: str, session_res: Any) -> None:
+        if not acp_sid or not isinstance(session_res, dict):
+            return
+        for opt in (session_res.get("configOptions") or []):
+            if isinstance(opt, dict) and (opt.get("id") == "thought_level" or opt.get("category") == "thought_level"):
+                cur_val = opt.get("currentValue")
+                if isinstance(cur_val, str) and cur_val.strip():
+                    self._acp_default_effort[acp_sid] = cur_val.strip().lower()
+                break
 
     async def recycle_acp_daemon(self) -> None:
         """Terminates and restarts the agy acp daemon to purge in-memory conversation state (ARGON-18-02)."""
+        self.cancel_pending_permissions(None)
         async with self.acp_lock:
             if self.acp_proc is not None:
                 try:
@@ -7399,13 +7982,15 @@ class AgyProcessOrchestrator:
                 self._acp_initialized = False
             self._acp_sessions.clear()
             self._acp_session_to_cid.clear()
+            self._acp_applied_effort.clear()
+            self._acp_default_effort.clear()
             self._pending_requests.clear()
             if self._acp_reader_task and not self._acp_reader_task.done():
                 self._acp_reader_task.cancel()
             if self._acp_stderr_task and not self._acp_stderr_task.done():
                 self._acp_stderr_task.cancel()
             try:
-                self.storage.purge_all_ghost_sessions()
+                self.storage.purge_all_ghost_sessions(active_cids=set(self._sessions.keys()))
             except Exception:
                 pass
         await self.ensure_acp_daemon()
@@ -8212,22 +8797,121 @@ class AgyProcessOrchestrator:
         elif method == "session/request_permission":
             req_id = msg.get("id")
             if req_id is not None:
-                opts = params.get("options") or []
-                opt_id = opts[0]["optionId"] if opts and "optionId" in opts[0] else "allow_once"
-                resp = {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "outcome": {
-                            "outcome": "selected",
-                            "optionId": opt_id,
-                        }
-                    },
-                }
-                if self.acp_proc and self.acp_proc.stdin:
-                    async with self._acp_stdin_lock:
-                        self.acp_proc.stdin.write((json.dumps(resp) + "\n").encode("utf-8"))
-                        await self.acp_proc.stdin.drain()
+                # CRITICAL: Spawn an independent task; never await inline inside _consume_stdout_stream()
+                asyncio.create_task(self._handle_permission_escalation(req_id, params))
+
+    async def _handle_permission_escalation(self, req_id: Any, params: dict[str, Any]) -> None:
+        """Routes forced ACP permission escalations to the UI sheet and fails closed on cancel/timeout."""
+        session_id = params.get("sessionId")
+        cid = self._acp_session_to_cid.get(session_id, session_id or self.active_view_cid or "")
+        classified = classify_permission_options(params.get("options") or [])
+        tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        ag_meta = meta.get("antigravity") if isinstance(meta.get("antigravity"), dict) else {}
+        auto_review = ag_meta.get("autoReview") if isinstance(ag_meta.get("autoReview"), dict) else {}
+
+        tool_name = escape_untrusted_display(tool_call.get("name") or tool_call.get("title") or "tool", 120)
+        raw_reason = auto_review.get("reason") or auto_review.get("category") or "Escalated tool action requires confirmation"
+        reason = escape_untrusted_display(raw_reason, 300)
+        raw_target = tool_call.get("rawInput") or tool_call.get("args") or tool_call.get("title") or ""
+        if isinstance(raw_target, (dict, list)):
+            try:
+                target_str = json.dumps(raw_target, ensure_ascii=False, indent=2)
+            except Exception:
+                target_str = str(raw_target)
+        else:
+            target_str = str(raw_target)
+        target_display = escape_untrusted_display(target_str, 4000)
+        diffs = _extract_permission_diffs(tool_call)
+
+        request_id = f"{cid or 'global'}:{req_id}"
+        payload = {
+            "type": "permission_request",
+            "request_id": request_id,
+            "conversation_id": cid,
+            "tool_name": tool_name,
+            "reason": reason,
+            "target_display": target_display,
+            "diffs": diffs,
+            "options": classified["options"],
+            "auto_review": auto_review,
+            "created_at": int(time.time()),
+        }
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[Optional[str]] = loop.create_future()
+        self._pending_permissions[request_id] = {
+            "conversation_id": cid,
+            "future": fut,
+            "valid_ids": classified["valid_ids"],
+            "by_kind": classified["by_kind"],
+            "payload": payload,
+        }
+
+        await self.broadcast(payload)
+        emit_native_notif_event({
+            "event": "permission_request",
+            "conversation_id": cid or "global",
+            "title": f"Approval needed: {tool_name}",
+            "preview": reason or target_display[:120],
+            "request_id": request_id,
+        })
+
+        selected_option: Optional[str] = None
+        try:
+            selected_option = await asyncio.wait_for(fut, timeout=300.0)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            selected_option = None
+        finally:
+            self._pending_permissions.pop(request_id, None)
+            await self.broadcast({
+                "type": "permission_dismissed",
+                "request_id": request_id,
+                "conversation_id": cid,
+            })
+            emit_native_notif_event({
+                "event": "permission_dismissed",
+                "conversation_id": cid or "global",
+                "request_id": request_id,
+            })
+
+        if selected_option and selected_option in classified["valid_ids"]:
+            outcome: dict[str, Any] = {"outcome": "selected", "optionId": selected_option}
+        else:
+            # Fail closed on disconnect, timeout, cancel, or unknown option ID
+            outcome = {"outcome": "cancelled"}
+
+        resp = {"jsonrpc": "2.0", "id": req_id, "result": {"outcome": outcome}}
+        if self.acp_proc and self.acp_proc.stdin:
+            try:
+                async with self._acp_stdin_lock:
+                    self.acp_proc.stdin.write((json.dumps(resp) + "\n").encode("utf-8"))
+                    await self.acp_proc.stdin.drain()
+            except Exception as exc:
+                logger.warning("Failed writing permission response %s: %s", request_id, exc)
+
+    def resolve_permission_request(self, request_id: str, option_id: Optional[str]) -> bool:
+        entry = self._pending_permissions.get(request_id)
+        if not entry:
+            return False
+        fut = entry.get("future")
+        if fut and not fut.done():
+            valid_ids = entry.get("valid_ids") or set()
+            chosen = str(option_id).strip() if option_id else None
+            fut.set_result(chosen if (chosen and chosen in valid_ids) else None)
+            return True
+        return False
+
+    def cancel_pending_permissions(self, cid: Optional[str] = None) -> int:
+        cancelled = 0
+        for req_id, entry in list(self._pending_permissions.items()):
+            if cid is not None and entry.get("conversation_id") != cid:
+                continue
+            fut = entry.get("future")
+            if fut and not fut.done():
+                fut.set_result(None)
+                cancelled += 1
+        return cancelled
 
     def build_cli_args(
         self,
@@ -8270,11 +8954,8 @@ class AgyProcessOrchestrator:
             # Fallback before discovery: check against VALID_EFFORTS
             supports_effort = model_effort in VALID_EFFORTS
 
-        if supports_effort and model_effort:
-            if supported_efforts and model_effort not in supported_efforts:
-                fallback_ef = default_effort or supported_efforts[0]
-                args.extend(["--effort", fallback_ef])
-            else:
+        if supports_effort and model_effort and model_effort in VALID_EFFORTS:
+            if not supported_efforts or model_effort in supported_efforts:
                 args.extend(["--effort", model_effort])
 
         # Only pass --mode when a specific non-default mode is selected (accept-edits or plan).
@@ -8510,6 +9191,7 @@ class AgyProcessOrchestrator:
                                 self.active_view_cid = real_cid
                                 final_cid = real_cid
                                 acp_session_id = real_cid
+                                self._record_acp_default_effort(real_cid, new_res)
                                 self.storage.update_conversation_workspace(real_cid, ctx.workspace)
                                 d_model, d_mode, d_effort = self._active_view_defaults()
                                 self.draft_context = SessionExecutionContext(
@@ -8552,20 +9234,23 @@ class AgyProcessOrchestrator:
                         try:
                             try:
                                 # Primary: session/resume restores session without replaying history (ARGON-18-01)
-                                await self.acp_call("session/resume", {"sessionId": cid, "cwd": str(ws_candidate or HOME_DIR), "workspaceUris": [ws_uri]}, timeout=15.0)
+                                resume_res = await self.acp_call("session/resume", {"sessionId": cid, "cwd": str(ws_candidate or HOME_DIR), "workspaceUris": [ws_uri]}, timeout=15.0)
                                 acp_session_id = cid
+                                self._record_acp_default_effort(acp_session_id, resume_res)
                             except Exception as resume_err:
                                 logger.debug("session/resume failed for %s, trying session/load: %s", cid, resume_err)
                                 try:
                                     # Fallback 1: session/load restores session history without history fracture
-                                    await self.acp_call("session/load", {"sessionId": cid}, timeout=30.0)
+                                    load_res = await self.acp_call("session/load", {"sessionId": cid}, timeout=30.0)
                                     acp_session_id = cid
+                                    self._record_acp_default_effort(acp_session_id, load_res)
                                 except Exception as load_err:
                                     logger.debug("session/load failed for %s, falling back to session/new: %s", cid, load_err)
                                     load_new = await self.acp_call("session/new", {"workspaceUris": [ws_uri]}, timeout=30.0)
                                     real_cid = str(load_new.get("sessionId") or cid)
                                     acp_session_id = real_cid
                                     self._acp_session_to_cid[real_cid] = cid
+                                    self._record_acp_default_effort(acp_session_id, load_new)
                             self._acp_sessions[cid] = acp_session_id
                             self._acp_session_to_cid[acp_session_id] = cid
                         finally:
@@ -8575,23 +9260,39 @@ class AgyProcessOrchestrator:
                 clean_model = ctx.model
                 if clean_model:
                     try:
-                        await self.acp_call("session/set_config_option", {
+                        model_res = await self.acp_call("session/set_config_option", {
                             "sessionId": acp_session_id,
                             "configId": "model",
                             "value": clean_model,
                         }, timeout=10.0)
+                        self._record_acp_default_effort(acp_session_id, model_res)
                     except Exception as e:
                         logger.debug("Failed to set model in ACP: %s", e)
 
-                if ctx.effort:
+                effective_effort = resolve_family_effort(clean_model, ctx.effort, self.discovered_models)
+                if effective_effort:
                     try:
                         await self.acp_call("session/set_config_option", {
                             "sessionId": acp_session_id,
                             "configId": "thought_level",
-                            "value": ctx.effort,
+                            "value": effective_effort,
                         }, timeout=10.0)
+                        self._acp_applied_effort[acp_session_id] = effective_effort
                     except Exception as e:
                         logger.debug("Failed to set thought_level in ACP: %s", e)
+                elif self._acp_applied_effort.get(acp_session_id):
+                    default_ef = self._acp_default_effort.get(acp_session_id)
+                    try:
+                        if default_ef:
+                            await self.acp_call("session/set_config_option", {
+                                "sessionId": acp_session_id,
+                                "configId": "thought_level",
+                                "value": default_ef,
+                            }, timeout=10.0)
+                    except Exception as e:
+                        logger.debug("Failed to reset thought_level to default in ACP: %s", e)
+                    finally:
+                        self._acp_applied_effort[acp_session_id] = None
 
                 if ctx.mode and ctx.mode not in ("auto", "standard"):
                     try:
@@ -8606,13 +9307,31 @@ class AgyProcessOrchestrator:
                 # Prepare prompt payload
                 prompt_payload: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
                 if attachments:
+                    uploads_root_real = os.path.realpath(str(UPLOADS_DIR))
                     for att in attachments:
-                        if att.get("mime_type", "").startswith("image/"):
-                            prompt_payload.append({
-                                "type": "image",
-                                "data": att.get("data"),
-                                "mimeType": att.get("mime_type"),
-                            })
+                        if not isinstance(att, dict):
+                            continue
+                        att_mime = str(att.get("mime_type") or att.get("type") or "")
+                        if att_mime.startswith("image/"):
+                            b64_data = att.get("data")
+                            if not b64_data and att.get("path"):
+                                att_path = Path(str(att["path"]))
+                                real_att = os.path.realpath(str(att_path))
+                                if not _is_within_root(real_att, uploads_root_real):
+                                    logger.warning("Blocked attachment read outside UPLOADS_DIR: %s", att_path)
+                                    continue
+                                if att_path.is_file():
+                                    try:
+                                        raw_bytes = await asyncio.to_thread(att_path.read_bytes)
+                                        b64_data = base64.b64encode(raw_bytes).decode("ascii")
+                                    except Exception as att_exc:
+                                        logger.warning("Failed reading image attachment %s: %s", att_path, att_exc)
+                            if b64_data:
+                                prompt_payload.append({
+                                    "type": "image",
+                                    "data": b64_data,
+                                    "mimeType": att_mime,
+                                })
 
                 await self.broadcast(
                     {
@@ -8815,6 +9534,7 @@ class AgyProcessOrchestrator:
                         }
                     )
             finally:
+                self.cancel_pending_permissions(final_cid)
                 if is_background_feedback:
                     ctx.is_background_feedback_running = False
                 ctx.is_running = False
@@ -8854,6 +9574,12 @@ class AgyProcessOrchestrator:
                         self._schedule_background_feedback(final_cid)
                 self._gc_idle_sessions()
                 sync_google_oauth_to_keystore()
+                if self._needs_acp_recycle and not self.is_running:
+                    self._needs_acp_recycle = False
+                    try:
+                        await self.recycle_acp_daemon()
+                    except Exception as exc:
+                        logger.warning("Deferred post-swap ACP recycle warning: %s", exc)
 
     _SESSION_IDLE_TTL = 30 * 60  # 30 minutes
 
@@ -10135,6 +10861,7 @@ class AgyProcessOrchestrator:
 
         ctx = self._sessions[target_cid]
         ctx.interrupted = True
+        self.cancel_pending_permissions(target_cid)
 
         acp_session_id = self._acp_sessions.get(target_cid, target_cid)
         logger.info("Sending session/cancel notification to ACP session [%s]", target_cid[:8])
@@ -10748,7 +11475,7 @@ class AgyWebServer:
         if last_cid and (BRAIN_DIR / str(last_cid)).is_dir() and (BRAIN_DIR / str(last_cid) / ".system_generated").is_dir():
             self.orchestrator.active_view_cid = str(last_cid)
         else:
-            recent = self.storage.list_conversations(limit=1)
+            recent = self.storage.list_conversations(limit=1, active_cids=set(self.orchestrator._sessions.keys()))
             if recent and recent[0].get("conversation_id"):
                 fallback_cid = str(recent[0]["conversation_id"])
                 self.orchestrator.active_view_cid = fallback_cid
@@ -10778,6 +11505,16 @@ class AgyWebServer:
         if self.orchestrator.active_view_cid:
             active.add(self.orchestrator.active_view_cid)
         return active
+
+    async def _post_engine_swap_recycle(self) -> None:
+        if not self.orchestrator.is_running:
+            try:
+                await self.orchestrator.recycle_acp_daemon()
+            except Exception as exc:
+                logger.warning("Post-swap ACP recycle warning: %s", exc)
+        else:
+            self.orchestrator._needs_acp_recycle = True
+            logger.info("Deferred post-swap ACP recycle until active turn finishes")
 
     def ensure_storage_cleanup_loop(self) -> None:
         """Start the deferred, periodic idle-gated automated cleanup task (v1.9.5)."""
@@ -11243,12 +11980,7 @@ class AgyWebServer:
                 for bm in base_models.values():
                     if bm["supported_efforts"]:
                         bm["supported_efforts"].sort(key=lambda x: effort_order.get(x, 99))
-                        if "high" in bm["supported_efforts"]:
-                            bm["default_effort"] = "high"
-                        elif "medium" in bm["supported_efforts"]:
-                            bm["default_effort"] = "medium"
-                        else:
-                            bm["default_effort"] = bm["supported_efforts"][0]
+                        bm["default_effort"] = None
                     models.append(bm)
                 self.orchestrator.discovered_models = models
             else:
@@ -11948,7 +12680,13 @@ class AgyWebServer:
             if request.method == "POST":
                 try:
                     payload = json.loads(request.body.decode("utf-8")) if request.body else {}
-                    res = save_skill(payload.get("name", ""), payload.get("scope", "global"), payload.get("content", ""), self.orchestrator.config.workspace)
+                    res = save_skill(
+                        payload.get("name", ""),
+                        payload.get("scope", "global"),
+                        payload.get("content", ""),
+                        self.orchestrator.config.workspace,
+                        target_path=payload.get("path") or payload.get("target_path"),
+                    )
                     return _json_response(res)
                 except Exception as exc:
                     return _json_response({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -12011,7 +12749,9 @@ class AgyWebServer:
                 res = await install_or_update_engine(
                     download_url=payload.get("download_url"),
                     tag_name=payload.get("tag_name"),
+                    expected_sha512=payload.get("sha512"),
                     broadcast_callback=self.broadcast,
+                    post_swap_callback=self._post_engine_swap_recycle,
                 )
                 if res.get("status") == "ok":
                     asyncio.create_task(self.refresh_models())
@@ -12165,6 +12905,7 @@ class AgyWebServer:
                                 "models": self.discovered_models,
                                 "modes": VALID_MODES,
                                 "efforts": VALID_EFFORTS,
+                                "model_efforts": load_app_settings().get("model_efforts", {}),
                             },
                             "system_info": {
                                 "app_version": f"v{APP_VERSION}",
@@ -12280,6 +13021,13 @@ class AgyWebServer:
                                 }
                             )
                         )
+
+                # Hydrate any active escalated permission requests (v1.10.0)
+                if self.orchestrator._pending_permissions:
+                    for perm_entry in list(self.orchestrator._pending_permissions.values()):
+                        perm_payload = perm_entry.get("payload")
+                        if perm_payload:
+                            await websocket.send(json.dumps(perm_payload))
             except websockets.ConnectionClosed:
                 raise
             except Exception as init_exc:
@@ -12302,6 +13050,7 @@ class AgyWebServer:
                                     "models": ["gemini-2.5-pro", "gemini-2.5-flash"],
                                     "modes": VALID_MODES,
                                     "efforts": VALID_EFFORTS,
+                                    "model_efforts": load_app_settings().get("model_efforts", {}),
                                 },
                                 "system_info": {
                                     "app_version": f"v{APP_VERSION}",
@@ -12386,7 +13135,7 @@ class AgyWebServer:
                 "git_branch": branch,
             },
         })
-        sessions = self.storage.list_conversations(limit=100)
+        sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
         await self.broadcast({"type": "session_list", "sessions": sessions})
         if emit_system_card:
             await self.broadcast({
@@ -12610,8 +13359,15 @@ class AgyWebServer:
             name = str(data.get("name") or data.get("folder_name") or "").strip()
             scope = str(data.get("scope") or "global").strip()
             content = str(data.get("content") or "").strip()
+            target_path = str(data.get("path") or data.get("target_path") or "").strip() or None
             try:
-                res = save_skill(name, scope, content, self.orchestrator.config.workspace)
+                res = save_skill(
+                    name,
+                    scope,
+                    content,
+                    self.orchestrator.config.workspace,
+                    target_path=target_path,
+                )
                 skills = discover_skills(self.orchestrator.config.workspace)
                 await self.broadcast({"type": "skills_list", "skills": skills})
                 await self.broadcast({"type": "skill_saved", "skill": res})
@@ -13261,6 +14017,7 @@ class AgyWebServer:
                     tag_name=tag_name,
                     expected_sha512=sha512,
                     broadcast_callback=self.broadcast,
+                    post_swap_callback=self._post_engine_swap_recycle,
                 )
                 await websocket.send(json.dumps({"type": "engine_install_result", **res}))
                 if res.get("status") == "ok":
@@ -13416,13 +14173,20 @@ class AgyWebServer:
                             raw_data = raw_data.split(",", 1)[1]
                         file_bytes = base64.b64decode(raw_data)
                         file_path.write_bytes(file_bytes)
+                        att_mime = str(
+                            att.get("mime_type")
+                            or att.get("type")
+                            or mimetypes.guess_type(fname)[0]
+                            or "application/octet-stream"
+                        )
                         saved_attachments.append({
                             "name": fname,
                             "safe_name": safe_name,
                             "path": str(file_path),
                             "url": f"/uploads/{unique_name}",
                             "size": len(file_bytes),
-                            "type": str(att.get("type") or "application/octet-stream"),
+                            "mime_type": att_mime,
+                            "type": att_mime,
                         })
                     except Exception as exc:
                         logger.warning("Failed to decode attachment %s: %s", fname, exc)
@@ -13466,37 +14230,59 @@ class AgyWebServer:
                 ctx = self.orchestrator.get_or_create_context(cid)
             else:
                 ctx = self.orchestrator.draft_context
-            settings = load_app_settings()
-            settings_changed = False
             if data.get("workspace"):
                 target_ws = Path(os.path.expanduser(str(data["workspace"]))).resolve()
                 if target_ws.is_dir():
                     ctx.workspace = str(target_ws)
                     self.orchestrator.config.workspace = str(target_ws)
+            settings_patch: dict[str, Any] = {}
+            model_changed = False
             if data.get("model"):
-                ctx.model = str(data["model"])
+                new_model = str(data["model"])
+                model_changed = _normalize_base_model(new_model) != _normalize_base_model(ctx.model)
+                ctx.model = new_model
                 self.orchestrator.default_model = ctx.model
-                settings["default_model"] = ctx.model
-                settings_changed = True
+                settings_patch["default_model"] = ctx.model
             if data.get("mode"):
                 chosen_mode = str(data["mode"])
                 if chosen_mode in ("default", "accept-edits", "plan"):
                     ctx.mode = chosen_mode
                     self.orchestrator.default_mode = chosen_mode
-                    settings["default_mode"] = chosen_mode
-                    settings_changed = True
+                    settings_patch["default_mode"] = chosen_mode
                 elif chosen_mode in ("auto", "standard"):
                     ctx.mode = "default"
                     self.orchestrator.default_mode = "default"
-                    settings["default_mode"] = "default"
-                    settings_changed = True
-            if data.get("effort") in VALID_EFFORTS:
-                ctx.effort = str(data["effort"])
+                    settings_patch["default_mode"] = "default"
+            base_id = _normalize_base_model(ctx.model)
+            effort_set_val: Optional[str] = None
+            effort_cleared = False
+            if "effort" in data:
+                raw_ef = data.get("effort")
+                if raw_ef is None or str(raw_ef).strip() == "":
+                    ctx.effort = None
+                    self.orchestrator.default_effort = None
+                    settings_patch["default_effort"] = None
+                    effort_cleared = True
+                elif str(raw_ef).strip().lower() in VALID_EFFORTS:
+                    ctx.effort = str(raw_ef).strip().lower()
+                    self.orchestrator.default_effort = ctx.effort
+                    settings_patch["default_effort"] = ctx.effort
+                    effort_set_val = ctx.effort
+            elif model_changed:
+                ctx.effort = resolve_family_effort(ctx.model, None, self.discovered_models)
                 self.orchestrator.default_effort = ctx.effort
-                settings["default_effort"] = ctx.effort
-                settings_changed = True
-            if settings_changed:
-                save_app_settings(settings)
+                settings_patch["default_effort"] = ctx.effort
+            if settings_patch or effort_cleared or effort_set_val:
+                def _mut_prompt(cur: dict[str, Any]) -> None:
+                    cur.update(settings_patch)
+                    if base_id and (effort_set_val or effort_cleared):
+                        m_eff = dict(cur.get("model_efforts") or {})
+                        if effort_set_val:
+                            m_eff[base_id] = effort_set_val
+                        else:
+                            m_eff.pop(base_id, None)
+                        cur["model_efforts"] = m_eff
+                update_app_settings(_mut_prompt)
 
             # Check if prompt is a built-in slash command (only if no attachments)
             if not saved_attachments and prompt.startswith("/"):
@@ -13761,7 +14547,7 @@ class AgyWebServer:
             if cid and new_title:
                 success = self.storage.rename_conversation(cid, new_title)
                 if success:
-                    sessions = self.storage.list_conversations(limit=100)
+                    sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
                     await self.broadcast({"type": "session_list", "sessions": sessions})
                     if self.orchestrator.config.conversation_id == cid:
                         await self.broadcast({
@@ -13794,7 +14580,7 @@ class AgyWebServer:
                             await self.orchestrator.recycle_acp_daemon()
                         except Exception:
                             pass
-                    sessions = self.storage.list_conversations(limit=100)
+                    sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
                     await self.broadcast({"type": "session_list", "sessions": sessions})
                     if is_active:
                         self.orchestrator.config.conversation_id = None
@@ -13846,7 +14632,7 @@ class AgyWebServer:
                     for k in matching_timers:
                         self.orchestrator._pending_task_timers.pop(k).cancel()
                     self.orchestrator.active_view_cid = new_cid
-                    sessions = self.storage.list_conversations(limit=100)
+                    sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
                     await self.broadcast({"type": "session_list", "sessions": sessions})
                     history = self.storage.load_transcript(new_cid)
                     meta = self.storage.get_conversation_meta(new_cid)
@@ -13936,7 +14722,7 @@ class AgyWebServer:
                         c_ctx.waiting_input = False
 
                     updated_history = self.storage.load_transcript(cid)
-                    sessions = self.storage.list_conversations(limit=100)
+                    sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
                     await self.broadcast({"type": "session_list", "sessions": sessions})
                     await self.broadcast(
                         {
@@ -13966,42 +14752,86 @@ class AgyWebServer:
                 await set_android_clipboard(text)
             return
 
+        if mtype == "permission_response":
+            req_id = str(data.get("request_id") or "").strip()
+            opt_id = data.get("option_id")
+            if req_id:
+                self.orchestrator.resolve_permission_request(req_id, str(opt_id) if opt_id else None)
+            return
+
         if mtype == "update_config":
-            settings = load_app_settings()
-            settings_changed = False
+            active_cid = self.orchestrator.active_view_cid or self.orchestrator.config.conversation_id
+            active_ctx = self.orchestrator._sessions.get(active_cid) if active_cid else self.orchestrator.draft_context
+            target_ctxs = [self.orchestrator.config]
+            if active_ctx is not None and active_ctx is not self.orchestrator.config:
+                target_ctxs.append(active_ctx)
+
+            settings_patch: dict[str, Any] = {}
+            model_changed = False
             if data.get("model"):
                 m_str = str(data["model"])
-                self.orchestrator.config.model = m_str
+                model_changed = _normalize_base_model(m_str) != _normalize_base_model(self.orchestrator.config.model)
+                for tc in target_ctxs:
+                    tc.model = m_str
                 self.orchestrator.default_model = m_str
-                settings["default_model"] = m_str
-                settings_changed = True
+                settings_patch["default_model"] = m_str
             if data.get("mode"):
                 chosen_mode = str(data["mode"])
                 if chosen_mode in ("default", "accept-edits", "plan"):
-                    self.orchestrator.config.mode = chosen_mode
+                    for tc in target_ctxs:
+                        tc.mode = chosen_mode
                     self.orchestrator.default_mode = chosen_mode
-                    settings["default_mode"] = chosen_mode
-                    settings_changed = True
+                    settings_patch["default_mode"] = chosen_mode
                 elif chosen_mode in ("auto", "standard"):
-                    self.orchestrator.config.mode = "default"
+                    for tc in target_ctxs:
+                        tc.mode = "default"
                     self.orchestrator.default_mode = "default"
-                    settings["default_mode"] = "default"
-                    settings_changed = True
-            if data.get("effort") in VALID_EFFORTS:
-                ef_str = str(data["effort"])
-                self.orchestrator.config.effort = ef_str
-                self.orchestrator.default_effort = ef_str
-                settings["default_effort"] = ef_str
-                settings_changed = True
+                    settings_patch["default_mode"] = "default"
+            base_id = _normalize_base_model(self.orchestrator.config.model)
+            effort_set_val: Optional[str] = None
+            effort_cleared = False
+            if "effort" in data:
+                raw_ef = data.get("effort")
+                if raw_ef is None or str(raw_ef).strip() == "":
+                    for tc in target_ctxs:
+                        tc.effort = None
+                    self.orchestrator.default_effort = None
+                    settings_patch["default_effort"] = None
+                    effort_cleared = True
+                elif str(raw_ef).strip().lower() in VALID_EFFORTS:
+                    ef_str = str(raw_ef).strip().lower()
+                    for tc in target_ctxs:
+                        tc.effort = ef_str
+                    self.orchestrator.default_effort = ef_str
+                    settings_patch["default_effort"] = ef_str
+                    effort_set_val = ef_str
+            elif model_changed:
+                resolved_ef = resolve_family_effort(self.orchestrator.config.model, None, self.discovered_models)
+                for tc in target_ctxs:
+                    tc.effort = resolved_ef
+                self.orchestrator.default_effort = resolved_ef
+                settings_patch["default_effort"] = resolved_ef
             if data.get("workspace"):
                 target = Path(os.path.expanduser(str(data["workspace"]))).resolve()
                 if target.is_dir():
-                    self.orchestrator.config.workspace = str(target)
+                    for tc in target_ctxs:
+                        tc.workspace = str(target)
                     cid = self.orchestrator.config.conversation_id
                     if cid:
                         self.storage.update_conversation_workspace(cid, str(target))
-            if settings_changed:
-                save_app_settings(settings)
+            if settings_patch or effort_cleared or effort_set_val:
+                def _mut_cfg(cur: dict[str, Any]) -> None:
+                    cur.update(settings_patch)
+                    if base_id and (effort_set_val or effort_cleared):
+                        m_eff = dict(cur.get("model_efforts") or {})
+                        if effort_set_val:
+                            m_eff[base_id] = effort_set_val
+                        else:
+                            m_eff.pop(base_id, None)
+                        cur["model_efforts"] = m_eff
+                updated_settings = update_app_settings(_mut_cfg)
+            else:
+                updated_settings = load_app_settings()
             branch = get_git_branch(self.orchestrator.config.workspace)
             await self.broadcast(
                 {
@@ -14011,6 +14841,7 @@ class AgyWebServer:
                         "model": self.orchestrator.config.model,
                         "mode": self.orchestrator.config.mode,
                         "effort": self.orchestrator.config.effort,
+                        "model_efforts": updated_settings.get("model_efforts", {}),
                         "workspace": self.orchestrator.config.workspace,
                         "git_branch": branch,
                     },
@@ -14140,9 +14971,7 @@ class AgyWebServer:
                                 "git_branch": branch,
                             },
                         })
-                    settings = load_app_settings()
-                    settings["default_workspace"] = target_str
-                    save_app_settings(settings)
+                    save_app_settings({"default_workspace": target_str})
                     await self.broadcast({
                         "type": "default_workspace_updated",
                         "default_workspace": target_str,
@@ -14352,7 +15181,7 @@ class AgyWebServer:
                 for k in matching_timers:
                     self.orchestrator._pending_task_timers.pop(k).cancel()
                 self.orchestrator.active_view_cid = new_cid
-                sessions = self.storage.list_conversations(limit=100)
+                sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
                 await self.broadcast({"type": "session_list", "sessions": sessions})
                 history = self.storage.load_transcript(new_cid)
                 meta = self.storage.get_conversation_meta(new_cid)
@@ -14417,20 +15246,33 @@ class AgyWebServer:
                 self.discovered_models = await self.discover_models()
                 self.orchestrator.discovered_models = self.discovered_models
             if arg:
-                clean_arg = arg
-                for ef in ("low", "medium", "high", "xhigh", "max"):
-                    if arg.endswith(f"-{ef}"):
-                        cfg.effort = ef
-                        self.orchestrator.default_effort = ef
-                        clean_arg = arg[: -len(f"-{ef}")]
+                active_cid = self.orchestrator.active_view_cid or cfg.conversation_id
+                active_ctx = self.orchestrator._sessions.get(active_cid) if active_cid else self.orchestrator.draft_context
+                target_ctxs = [cfg]
+                if active_ctx is not None and active_ctx is not cfg:
+                    target_ctxs.append(active_ctx)
+                clean_arg = arg.strip()
+                explicit_ef: Optional[str] = None
+                for ef in VALID_EFFORTS:
+                    if clean_arg.lower().endswith(f"-{ef}"):
+                        explicit_ef = ef
+                        clean_arg = clean_arg[: -len(f"-{ef}")]
                         break
-                cfg.model = clean_arg
+                resolved_ef = resolve_family_effort(clean_arg, explicit_ef, self.discovered_models)
+                for tc in target_ctxs:
+                    tc.model = clean_arg
+                    tc.effort = resolved_ef
                 self.orchestrator.default_model = clean_arg
-                settings = load_app_settings()
-                settings["default_model"] = clean_arg
-                if cfg.effort:
-                    settings["default_effort"] = cfg.effort
-                save_app_settings(settings)
+                self.orchestrator.default_effort = resolved_ef
+
+                def _mut_model(cur: dict[str, Any]) -> None:
+                    cur["default_model"] = clean_arg
+                    cur["default_effort"] = resolved_ef
+                    if explicit_ef and resolved_ef == explicit_ef and clean_arg:
+                        m_eff = dict(cur.get("model_efforts") or {})
+                        m_eff[clean_arg] = explicit_ef
+                        cur["model_efforts"] = m_eff
+                updated_settings = update_app_settings(_mut_model)
                 await self.broadcast(
                     {
                         "type": "config_updated",
@@ -14439,6 +15281,7 @@ class AgyWebServer:
                             "model": cfg.model,
                             "mode": cfg.mode,
                             "effort": cfg.effort,
+                            "model_efforts": updated_settings.get("model_efforts", {}),
                             "workspace": cfg.workspace,
                         },
                     }
@@ -14447,7 +15290,7 @@ class AgyWebServer:
                     {
                         "type": "system_card",
                         "title": "Model Switched",
-                        "markdown": f"Active model set to **`{cfg.model}`**.",
+                        "markdown": f"Active model set to **`{cfg.model}`** (Effort: `{cfg.effort or 'default'}`).",
                         "level": "info",
                     }
                 )
@@ -14458,7 +15301,7 @@ class AgyWebServer:
                         for m in self.discovered_models
                     )
                     md = (
-                        f"**Current Model:** `{cfg.model}` (Effort: `{cfg.effort}`)\n\n"
+                        f"**Current Model:** `{cfg.model}` (Effort: `{cfg.effort or 'default'}`)\n\n"
                         "| Model ID | Description | Provider | Supported Efforts |\n"
                         "| :--- | :--- | :--- | :--- |\n"
                         f"{rows}\n\n"
@@ -14483,9 +15326,7 @@ class AgyWebServer:
                 cfg.mode = "default"
                 self.orchestrator.default_mode = "default"
             if mode_arg in ("default", "accept-edits", "plan", "auto", "standard"):
-                settings = load_app_settings()
-                settings["default_mode"] = cfg.mode
-                save_app_settings(settings)
+                save_app_settings({"default_mode": cfg.mode})
                 await self.broadcast(
                     {
                         "type": "config_updated",
@@ -14510,15 +15351,43 @@ class AgyWebServer:
             return True
 
         if cmd == "/effort":
-            if arg in VALID_EFFORTS:
-                cfg.effort = arg
-                self.orchestrator.default_effort = arg
-                cfg.model = re.sub(r"-(low|medium|high|xhigh|max)$", "", cfg.model, flags=re.IGNORECASE)
-                self.orchestrator.default_model = cfg.model
-                settings = load_app_settings()
-                settings["default_effort"] = arg
-                settings["default_model"] = cfg.model
-                save_app_settings(settings)
+            arg_l = (arg or "").strip().lower()
+            base_id = _normalize_base_model(cfg.model)
+            active_cid = self.orchestrator.active_view_cid or cfg.conversation_id
+            active_ctx = self.orchestrator._sessions.get(active_cid) if active_cid else self.orchestrator.draft_context
+            target_ctxs = [cfg]
+            if active_ctx is not None and active_ctx is not cfg:
+                target_ctxs.append(active_ctx)
+            updated_effort = False
+            effort_set_val: Optional[str] = None
+            effort_cleared = False
+            if arg_l in VALID_EFFORTS:
+                for tc in target_ctxs:
+                    tc.effort = arg_l
+                    tc.model = base_id
+                self.orchestrator.default_effort = arg_l
+                self.orchestrator.default_model = base_id
+                effort_set_val = arg_l
+                updated_effort = True
+            elif arg_l in ("default", "reset", "auto"):
+                for tc in target_ctxs:
+                    tc.effort = None
+                self.orchestrator.default_effort = None
+                effort_cleared = True
+                updated_effort = True
+            if updated_effort:
+                def _mut_effort(cur: dict[str, Any]) -> None:
+                    cur["default_effort"] = effort_set_val
+                    if effort_set_val:
+                        cur["default_model"] = base_id
+                    if base_id and (effort_set_val or effort_cleared):
+                        m_eff = dict(cur.get("model_efforts") or {})
+                        if effort_set_val:
+                            m_eff[base_id] = effort_set_val
+                        else:
+                            m_eff.pop(base_id, None)
+                        cur["model_efforts"] = m_eff
+                updated_settings = update_app_settings(_mut_effort)
                 await self.broadcast(
                     {
                         "type": "config_updated",
@@ -14527,15 +15396,20 @@ class AgyWebServer:
                             "model": cfg.model,
                             "mode": cfg.mode,
                             "effort": cfg.effort,
+                            "model_efforts": updated_settings.get("model_efforts", {}),
                             "workspace": cfg.workspace,
                         },
                     }
                 )
+            model_meta = next((m for m in self.discovered_models if m.get("id") == base_id), None)
+            avail = (model_meta.get("supported_efforts") if model_meta else None) or VALID_EFFORTS
+            avail_str = " | ".join(f"`{e}`" for e in avail)
+            active_str = cfg.effort or "default"
             await self.broadcast(
                 {
                     "type": "system_card",
                     "title": "Reasoning Effort",
-                    "markdown": f"**Active Reasoning Effort:** `{cfg.effort}` (`low` | `medium` | `high`)\n\n*(Applies to all models supporting reasoning effort)*",
+                    "markdown": f"**Active Reasoning Effort:** `{active_str}` ({avail_str})\n\n*(Use `/effort default` to follow model family default.)*",
                     "level": "info",
                 }
             )
@@ -14766,7 +15640,7 @@ class AgyWebServer:
             })
             try:
                 hw = get_android_hardware_telemetry()
-                sessions = self.storage.list_conversations(limit=5)
+                sessions = self.storage.list_conversations(limit=5, active_cids=set(self.orchestrator._sessions.keys()))
                 md = (
                     f"| Parameter | Value |\n"
                     f"| :--- | :--- |\n"
@@ -14776,7 +15650,7 @@ class AgyWebServer:
                     f"| **Runtime** | Python `{hw['python']}` + `websockets {websockets.__version__}` |\n"
                     f"| **CLI Binary** | `{AGY_BIN}` (`{'Present' if AGY_BIN.exists() else 'Missing'}`) |\n"
                     f"| **Active Session** | `{cfg.conversation_id or 'New (Unassigned)'}` |\n"
-                    f"| **Model / Mode / Effort** | `{cfg.model}` · `{cfg.mode}` · `{cfg.effort}` |\n"
+                    f"| **Model / Mode / Effort** | `{cfg.model}` · `{cfg.mode}` · `{cfg.effort or 'default'}` |\n"
                     f"| **Workspace** | `{cfg.workspace}` |\n"
                     f"| **App Version** | `v{APP_VERSION}` |\n"
                     f"| **AGY CLI Version** | `v{get_agy_version()}` |\n"
