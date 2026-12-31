@@ -853,7 +853,7 @@ def get_agy_version() -> str:
     return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
 APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "134")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "135")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
@@ -4441,6 +4441,7 @@ def load_storage_cleanup_state() -> dict[str, Any]:
     default_state: dict[str, Any] = {
         "auto_enabled": True,
         "last_run_at": 0.0,
+        "last_auto_delete_at": 0.0,
         "last_mode": "",
         "last_freed_bytes": 0,
         "total_freed_bytes": 0,
@@ -4465,50 +4466,94 @@ def save_storage_cleanup_state(state: dict[str, Any]) -> None:
         logger.warning("Could not save cleanup state: %s", exc)
 
 
+AUTO_DELETE_POLICY_GRACE_SEC = 300.0
+
+
 def load_storage_retention_config() -> dict[str, Any]:
-    """Load persisted conversation retention policy from app_settings.json."""
+    """Load persisted conversation auto-delete policy from app_settings.json."""
     raw = load_app_settings().get("storage_retention")
     cfg = raw if isinstance(raw, dict) else {}
-    auto_clean_days = int(cfg.get("auto_clean_days", 0) or 0)
-    if auto_clean_days not in (0, 30, 60, 90):
-        auto_clean_days = 0
     try:
-        keep_recent = int(cfg.get("keep_recent", 50))
+        legacy_clean_days = int(cfg.get("auto_clean_days", 0) or 0)
     except (TypeError, ValueError):
-        keep_recent = 50
-    keep_recent = max(5, min(500, keep_recent))
+        legacy_clean_days = 0
+    if "auto_delete_enabled" in cfg:
+        auto_delete_enabled = bool(cfg.get("auto_delete_enabled"))
+    else:
+        auto_delete_enabled = legacy_clean_days > 0
+    if "auto_delete_days" in cfg:
+        raw_days = cfg.get("auto_delete_days")
+    else:
+        raw_days = legacy_clean_days if legacy_clean_days > 0 else 30
+    try:
+        auto_delete_days = int(raw_days)
+    except (TypeError, ValueError):
+        auto_delete_days = 30
+    auto_delete_days = max(1, min(365, auto_delete_days))
+    try:
+        updated_at = float(cfg.get("updated_at") or 0.0)
+    except (TypeError, ValueError):
+        updated_at = 0.0
     return {
-        "auto_compact": bool(cfg.get("auto_compact", True)),
-        "auto_clean_days": auto_clean_days,
-        "keep_recent": keep_recent,
+        "auto_delete_enabled": auto_delete_enabled,
+        "auto_delete_days": auto_delete_days,
+        "auto_clean_days": auto_delete_days if auto_delete_enabled else 0,
+        "updated_at": updated_at,
     }
 
 
 def save_storage_retention_config(patch: dict[str, Any]) -> dict[str, Any]:
-    """Atomically update conversation retention settings under APP_SETTINGS_LOCK."""
+    """Atomically update conversation auto-delete settings under APP_SETTINGS_LOCK."""
     result: dict[str, Any] = {}
 
     def _mut(cur: dict[str, Any]) -> None:
         nonlocal result
         existing = cur.get("storage_retention") if isinstance(cur.get("storage_retention"), dict) else {}
-        auto_compact = bool(patch["auto_compact"]) if "auto_compact" in patch else bool(existing.get("auto_compact", True))
-        raw_days = patch["auto_clean_days"] if "auto_clean_days" in patch else existing.get("auto_clean_days", 0)
         try:
-            auto_clean_days = int(raw_days or 0)
+            existing_legacy_days = int(existing.get("auto_clean_days", 0) or 0)
         except (TypeError, ValueError):
-            auto_clean_days = 0
-        if auto_clean_days not in (0, 30, 60, 90):
-            auto_clean_days = 0
-        raw_keep = patch["keep_recent"] if "keep_recent" in patch else existing.get("keep_recent", 50)
+            existing_legacy_days = 0
+        if "auto_delete_enabled" in patch:
+            auto_delete_enabled = bool(patch["auto_delete_enabled"])
+        elif "auto_clean_days" in patch:
+            try:
+                auto_delete_enabled = int(patch["auto_clean_days"] or 0) > 0
+            except (TypeError, ValueError):
+                auto_delete_enabled = False
+        elif "auto_delete_enabled" in existing:
+            auto_delete_enabled = bool(existing.get("auto_delete_enabled"))
+        else:
+            auto_delete_enabled = existing_legacy_days > 0
+
+        if "auto_delete_days" in patch:
+            raw_days = patch["auto_delete_days"]
+        elif "auto_clean_days" in patch:
+            try:
+                patch_legacy = int(patch["auto_clean_days"] or 0)
+            except (TypeError, ValueError):
+                patch_legacy = 0
+            raw_days = patch_legacy if patch_legacy > 0 else (existing.get("auto_delete_days") or existing_legacy_days or 30)
+        elif "auto_delete_days" in existing:
+            raw_days = existing.get("auto_delete_days")
+        else:
+            raw_days = existing_legacy_days if existing_legacy_days > 0 else 30
+
         try:
-            keep_recent = int(raw_keep)
+            fallback_days = int(existing.get("auto_delete_days", existing_legacy_days if existing_legacy_days > 0 else 30))
         except (TypeError, ValueError):
-            keep_recent = 50
-        keep_recent = max(5, min(500, keep_recent))
+            fallback_days = 30
+        fallback_days = max(1, min(365, fallback_days))
+        try:
+            auto_delete_days = int(raw_days)
+        except (TypeError, ValueError):
+            auto_delete_days = fallback_days
+        auto_delete_days = max(1, min(365, auto_delete_days))
+
         result = {
-            "auto_compact": auto_compact,
-            "auto_clean_days": auto_clean_days,
-            "keep_recent": keep_recent,
+            "auto_delete_enabled": auto_delete_enabled,
+            "auto_delete_days": auto_delete_days,
+            "auto_clean_days": auto_delete_days if auto_delete_enabled else 0,
+            "updated_at": time.time(),
         }
         cur["storage_retention"] = result
 
@@ -12951,14 +12996,44 @@ class AgyWebServer:
             await asyncio.sleep(AUTO_CLEANUP_STARTUP_DELAY_SEC)
             while True:
                 state = load_storage_cleanup_state()
-                if not bool(state.get("auto_enabled", True)):
+                ret_cfg = load_storage_retention_config()
+                cache_auto_enabled = bool(state.get("auto_enabled", True))
+                auto_delete_days = (
+                    int(ret_cfg.get("auto_clean_days") or 0)
+                    if ret_cfg.get("auto_delete_enabled")
+                    else 0
+                )
+                if not cache_auto_enabled and auto_delete_days <= 0:
                     await asyncio.sleep(3600)
                     continue
 
                 now = time.time()
-                last_run = float(state.get("last_run_at", 0.0))
-                if (now - last_run) < AUTO_CLEANUP_INTERVAL_SEC:
-                    wait_sec = max(60.0, AUTO_CLEANUP_INTERVAL_SEC - (now - last_run))
+                cache_due = cache_auto_enabled and (
+                    now - float(state.get("last_run_at", 0.0))
+                ) >= AUTO_CLEANUP_INTERVAL_SEC
+                policy_updated_at = float(ret_cfg.get("updated_at") or 0.0)
+                grace_remaining = (
+                    max(0.0, AUTO_DELETE_POLICY_GRACE_SEC - (now - policy_updated_at))
+                    if policy_updated_at > 0
+                    else 0.0
+                )
+                delete_interval_remaining = AUTO_CLEANUP_INTERVAL_SEC - (
+                    now - float(state.get("last_auto_delete_at", 0.0))
+                )
+                delete_due = (
+                    auto_delete_days > 0
+                    and grace_remaining <= 0.0
+                    and delete_interval_remaining <= 0.0
+                )
+                if not cache_due and not delete_due:
+                    wait_candidates: list[float] = []
+                    if cache_auto_enabled:
+                        wait_candidates.append(
+                            AUTO_CLEANUP_INTERVAL_SEC - (now - float(state.get("last_run_at", 0.0)))
+                        )
+                    if auto_delete_days > 0:
+                        wait_candidates.append(max(grace_remaining, delete_interval_remaining))
+                    wait_sec = max(60.0, min(wait_candidates))
                     await asyncio.sleep(min(wait_sec, 3600.0))
                     continue
 
@@ -12970,50 +13045,56 @@ class AgyWebServer:
 
                 try:
                     active_cids = self._active_cleanup_cids()
-                    res = await run_storage_cleanup(mode="auto", active_cids=active_cids)
-                    logger.info(
-                        "Automated storage cleanup completed: freed %.1f MB (build_skipped=%s)",
-                        res.get("freed_mb", 0.0),
-                        res.get("build_skipped", False),
-                    )
+                    freed_bytes = 0
                     cleaned_any = False
-                    ret_cfg = load_storage_retention_config()
-                    if ret_cfg.get("auto_compact") and not self.orchestrator.is_running:
-                        try:
-                            exp_res = await expire_old_precompact_backups(PRECOMPACT_BACKUP_MAX_AGE_DAYS)
-                            cmp_res = await run_conversations_compact(
-                                active_cids=active_cids,
-                                orchestrator=self.orchestrator,
-                            )
-                            logger.info(
-                                "Automated idle compact=%s expired_backups=%d freed=%dB",
-                                cmp_res.get("success"),
-                                exp_res.get("expired_count", 0),
-                                exp_res.get("freed_bytes", 0),
-                            )
-                        except Exception as cmp_exc:
-                            logger.warning("Automated idle compaction error: %s", cmp_exc)
-                    auto_days = int(ret_cfg.get("auto_clean_days") or 0)
-                    if auto_days > 0 and not self.orchestrator.is_running:
+                    if cache_due:
+                        res = await run_storage_cleanup(mode="auto", active_cids=active_cids)
+                        freed_bytes += int(res.get("freed_bytes", 0) or 0)
+                        logger.info(
+                            "Automated storage cleanup completed: freed %.1f MB (build_skipped=%s)",
+                            res.get("freed_mb", 0.0),
+                            res.get("build_skipped", False),
+                        )
+                        if CONVERSATIONS_PRECOMPACT_DIR.is_dir():
+                            try:
+                                exp_res = await expire_old_precompact_backups(PRECOMPACT_BACKUP_MAX_AGE_DAYS)
+                                freed_bytes += int(exp_res.get("freed_bytes", 0) or 0)
+                                if exp_res.get("expired_count", 0) or exp_res.get("freed_bytes", 0):
+                                    logger.info(
+                                        "Expired %d leftover pre-compact backup(s) (%dB)",
+                                        exp_res.get("expired_count", 0),
+                                        exp_res.get("freed_bytes", 0),
+                                    )
+                            except Exception as exp_exc:
+                                logger.warning("Pre-compact backup expiry error: %s", exp_exc)
+                    if delete_due and not self.orchestrator.is_running:
                         try:
                             prev = await preview_conversations_clean(
-                                older_than=f"{auto_days}d",
-                                keep_recent=int(ret_cfg.get("keep_recent") or 50),
+                                older_than=f"{auto_delete_days}d",
+                                keep_recent=0,
                                 active_cids=active_cids,
                             )
                             vetted_ids = [c["conversation_id"] for c in (prev.get("candidates") or [])]
-                            if prev.get("success") and vetted_ids:
-                                cl_res = await execute_conversations_clean(
-                                    vetted_ids,
-                                    active_cids=active_cids,
-                                    storage=self.storage,
-                                    orchestrator=self.orchestrator,
-                                )
-                                cleaned_any = bool(cl_res.get("deleted_count", 0) > 0)
-                                logger.info("Automated guarded retention clean deleted %d conversation(s)", cl_res.get("deleted_count", 0))
+                            if prev.get("success"):
+                                if vetted_ids:
+                                    cl_res = await execute_conversations_clean(
+                                        vetted_ids,
+                                        active_cids=active_cids,
+                                        storage=self.storage,
+                                        orchestrator=self.orchestrator,
+                                    )
+                                    cleaned_any = bool(cl_res.get("deleted_count", 0) > 0)
+                                    logger.info(
+                                        "Automated guarded auto-delete removed %d conversation(s) older than %dd",
+                                        cl_res.get("deleted_count", 0),
+                                        auto_delete_days,
+                                    )
+                                latest_state = load_storage_cleanup_state()
+                                latest_state["last_auto_delete_at"] = time.time()
+                                save_storage_cleanup_state(latest_state)
                         except Exception as cl_exc:
-                            logger.warning("Automated retention clean error: %s", cl_exc)
-                    if (res.get("freed_bytes", 0) > 0 or cleaned_any or ret_cfg.get("auto_compact")) and self.clients:
+                            logger.warning("Automated auto-delete error: %s", cl_exc)
+                    if (freed_bytes > 0 or cleaned_any) and self.clients:
                         status = await get_storage_status()
                         await self.broadcast({"type": "storage_status_result", **status})
                         if cleaned_any:
@@ -15764,12 +15845,12 @@ class AgyWebServer:
         if mtype == "set_storage_retention":
             try:
                 patch: dict[str, Any] = {}
-                if "auto_compact" in data:
-                    patch["auto_compact"] = bool(data.get("auto_compact"))
+                if "auto_delete_enabled" in data:
+                    patch["auto_delete_enabled"] = bool(data.get("auto_delete_enabled"))
+                if "auto_delete_days" in data:
+                    patch["auto_delete_days"] = data.get("auto_delete_days")
                 if "auto_clean_days" in data:
                     patch["auto_clean_days"] = data.get("auto_clean_days")
-                if "keep_recent" in data:
-                    patch["keep_recent"] = data.get("keep_recent")
                 save_storage_retention_config(patch)
                 st = await get_storage_status()
                 await self.broadcast({"type": "storage_status_result", **st})

@@ -256,7 +256,7 @@ Guard all operations under `STORAGE_CLEANUP_LOCK` and pass active session IDs + 
 - [x] **AC-2.4:** `logout_google_account()` invokes `agy logout`, zero-fills the token file, clears `KeystoreVault`, and stops the ACP daemon.
 - [x] **AC-2.5:** `/branch` and per-turn fork call ACP `session/fork` without running `sqlite3.backup()` or `shutil.copytree(brain)`, propagate `session_workspaces[orig_cid]`, display immediately in the drawer, retry `-32002` after `session/resume`, and report `-32602` cleanly.
 - [x] **AC-2.6:** `get_subscription_quotas()` uses `agy usage --json` (zero `-p /usage` calls) with all `/usage`/`/quota` consumers migrated to the new schema; live context updates flow from ACP into `context_usage` events without scanning `transcript.jsonl`; busy turns fall back cleanly on `/usage`.
-- [x] **AC-2.7:** **Settings → Storage & Cleanup** surfaces separate breakdowns for `conversations/`, `conversations_precompact/`, `brain/`, and `uploads/`, supports `agy conversations compact --dry-run` / `--yes` / `--undo` / `--delete-backups`, auto-compacts + expires `>7d` pre-compact backups in the idle loop, sweeps empty ghost/stub sessions, provides configurable auto-retention (`Off`/`30d`/`60d`/`90d` + keep-recent) + `1.5 GB` pressure warning, and runs explicit-ID guarded `clean` (filtering out active, pinned, starred, and `<10m` modified sessions in `server.py` before passing chunked IDs to `--yes`).
+- [x] **AC-2.7:** **Settings → Storage & Cleanup** surfaces separate breakdowns for `conversations/`, `conversations_precompact/` (when non-zero), `brain/`, and `uploads/`, exposes per-conversation Disk Inventory (`agy conversations list --limit 0 --sort size`), expires leftover `>7d` pre-compact backups and sweeps empty ghost/stub sessions in the idle loop, provides an optional **Auto-Delete Old Conversations** toggle + custom days (`1–365`, 5-min edit grace window) + `1.5 GB` pressure warning, and runs explicit-ID guarded `clean` (filtering out active, pinned, starred, and `<10m` modified sessions in `server.py` before passing chunked IDs to `--yes`).
 - [x] **AC-2.8:** `_bg_task_watcher_loop()` throttles cleanly while continuing to monitor active `IsDaemon=True` tasks when turns are idle, and `python3 scripts/verify_architectural_invariants.py` passes with zero errors.
 
 ---
@@ -267,15 +267,15 @@ Guard all operations under `STORAGE_CLEANUP_LOCK` and pass active session IDs + 
 
 ### 6.1 Optimization Verification Tests
 
-- **MT-2.1 — Parallel Concurrent Sessions in Two Different Workspaces**
+- [x] **MT-2.1 — Parallel Concurrent Sessions in Two Different Workspaces** *(PASSED — 2026-12-31)*
   - **Steps:** Create Session A in Workspace 1 (e.g., `~/workspace`) and start a 15–20 second task (e.g., ask the agent to check `pwd` and run a brief analysis). While Session A is still running, switch to Session B in Workspace 2 (e.g., `/storage/emulated/0/Documents/AgyStudio`) and ask `"What is my current working directory via run_command pwd?"`.
   - **Expected:** Session A is **not** interrupted or restarted; Session B responds promptly with Workspace 2's exact `pwd`, while Session A completes in Workspace 1.
 
-- **MT-2.2 — Idle Session Workspace Switch Without Daemon Restart**
+- [x] **MT-2.2 — Idle Session Workspace Switch Without Daemon Restart** *(PASSED — 2026-12-31)*
   - **Steps:** In an existing idle session in Workspace 1, tap the **Workspace Bar**, switch to Workspace 2, and ask the agent to run `pwd`. Force-close and reopen the app and check the Workspace Bar for that session.
   - **Expected:** `pwd` immediately reports Workspace 2 (not the old directory), switching feels instant (no daemon restart delay), and the updated workspace persists after restart.
 
-- **MT-2.3 — Native Google Sign-In (`agy login --no-browser`) & Safe Cancelled Re-Auth**
+- [x] **MT-2.3 — Native Google Sign-In (`agy login --no-browser`) & Safe Cancelled Re-Auth** *(PASSED — 2026-12-31)*
   - **Steps:**
     1. While already signed in, open **Settings [⚙] → Account** (or run `/login`), tap **Re-Sign In with Google**, wait for the Google OAuth Chrome Custom Tab to open, then **close/cancel** it without completing sign-in and return to the app. Send a chat prompt.
     2. Repeat sign-in to completion: copy the authorization code from Chrome Custom Tab, paste it into the app's auth prompt, and submit.
@@ -283,44 +283,44 @@ Guard all operations under `STORAGE_CLEANUP_LOCK` and pass active session IDs + 
     1. Cancelling re-auth leaves the existing login completely intact — the follow-up chat prompt succeeds immediately.
     2. Completing sign-in succeeds cleanly without TUI/color-scheme errors, refreshes models, and persists across app restarts.
 
-- **MT-2.4 — Google Sign-Out (`agy logout`)**
+- [x] **MT-2.4 — Google Sign-Out (`agy logout`)** *(PASSED — 2026-12-31)*
   - **Steps:** Open **Settings [⚙] → Account** and tap **Sign Out**. Attempt to send a chat prompt, then sign back in.
   - **Expected:** Sign-out clears account status cleanly; sending a prompt triggers the sign-in overlay (rather than silently using stale credentials); signing back in automatically retries the pending prompt.
 
-- **MT-2.5 — Native ACP Full-Session Fork (`/branch` & Drawer Branch)**
+- [x] **MT-2.5 — Native ACP Full-Session Fork (`/branch` & Drawer Branch)** *(PASSED — 2026-12-31)*
   - **Steps:** Open a conversation with several turns (ideally one with artifacts/files in its brain folder). Run `/branch` (and also test Drawer → `⋮` → **Branch** on another session). Ask a follow-up question in the new branch, then switch back to the original session.
   - **Expected:** Fork completes in ~1 second (no long copy stall), switches directly to the new branch, retains full prior context and workspace, and new turns in the branch do **not** appear in the original session.
 
-- **MT-2.6 — Native Quota & Live Context Telemetry (`/usage`, `/quota`, `/context`)**
+- [x] **MT-2.6 — Native Quota & Live Context Telemetry (`/usage`, `/quota`, `/context`)** *(PASSED — 2026-12-31)*
   - **Steps:** Inside an active chat session, send `/usage`, `/quota`, and `/context`. Also test `/quota` on a fresh draft (no active session).
   - **Expected:** Responses return quickly with accurate context window utilization (matching the active model's real ceiling) and per-group `5h` / `Weekly` quota percentages and reset times. No stray headless sessions appear in the drawer afterward.
 
-- **MT-2.7 — Storage & Cleanup: Disk Inventory & Conversation Compaction**
-  - **Steps:** Open **Settings [⚙] → Storage & Cleanup**. Verify per-conversation disk sizes appear. Tap **Preview Compact** (`--dry-run`), then **Compact Conversation DBs** (`--yes`). Test **Restore Backup** on one compacted session, then test **Delete Compaction Backups**.
-  - **Expected:** Dry-run shows reclaimable space before modifying anything; compaction succeeds without corrupting chat history (open a compacted session to confirm messages still load); restore and backup deletion complete cleanly.
+- [ ] **MT-2.7 — Storage & Cleanup: Per-Conversation Disk Inventory**
+  - **Steps:** Open **Settings [⚙] → Storage & Cleanup** and tap **Load Inventory** (and then **Refresh**).
+  - **Expected:** Displays total conversation count/size and per-conversation DB + total disk sizes sorted by size, marking active/recent/protected chats with protection badges cleanly without freezing the UI.
 
-- **MT-2.8 — Storage & Cleanup: Guarded Conversation Clean**
-  - **Steps:** Pin one old conversation and Star another old conversation in the drawer, and keep one session active. Open **Settings [⚙] → Storage & Cleanup**, configure a clean filter (e.g., older than `1d`), tap **Preview Clean** (`--dry-run`), inspect the preview list, and confirm.
-  - **Expected:** Preview explicitly excludes the active, pinned, starred, and recently modified (<10 min) conversations. After running Clean, pinned, starred, and active conversations remain intact and openable.
+- [ ] **MT-2.8 — Storage & Cleanup: Optional Auto-Delete Old Conversations & Persistence**
+  - **Steps:** In **Settings [⚙] → Storage & Cleanup**, verify **Auto-Delete Old Conversations** is **Off** by default and the days input is hidden. Toggle it **On**, change the threshold (e.g., `30` → `60` days), force-close and reopen the app, then return to **Settings [⚙] → Storage & Cleanup** (and toggle back Off if desired).
+  - **Expected:** Toggling On reveals the days input (`1–365`) without immediately deleting chats during the 5-minute edit grace window; the enabled state and custom day count persist reliably across restarts; background auto-delete excludes active, pinned, starred, and `<10m` modified conversations via explicit IDs.
 
-- **MT-2.9 — Storage Breakdown, Compaction Backup Visibility & Auto-Retention Settings**
-  - **Steps:** Open **Settings [⚙] → Storage & Cleanup**. Verify separate sizes are shown for Conversations DBs, Pre-Compact Backups, Brain/Artifacts, and Uploads. Toggle **Auto-Compact Idle DBs** and test changing **Auto-Clean Old Conversations** (e.g., `Off` → `60d`, keep `50` recent), then force-close and reopen the app to verify the retention settings persist.
-  - **Expected:** All 4 storage categories display accurate MB totals (never hiding `conversations_precompact` bloat); retention controls save and reload reliably; if total exceeds `1.5 GB`, the storage pressure banner appears with 1-tap actions.
+- [ ] **MT-2.9 — Storage Breakdown & Pressure Warning Visibility**
+  - **Steps:** Open **Settings [⚙] → Storage & Cleanup** and inspect the **Storage Breakdown** rows.
+  - **Expected:** Separate MB totals are shown for **Conversations DBs**, **Brain & Artifacts**, **Uploads**, and **Logs & MCP Binaries** (plus **Pre-Compact Backups** whenever >0 MB); if conversation data exceeds `1.5 GB`, both the Settings Menu `HIGH` badge and the **Storage Pressure Warning** banner appear with a working **Configure Auto-Delete** scroll button.
 
 ### 6.2 Manual Regression Tests
 
-- **REG-2.1 — Background Long-Running & Daemon Tasks + Stop Button**
+- [ ] **REG-2.1 — Background Long-Running & Daemon Tasks + Stop Button**
   - **Steps:** Ask the agent to start a short background command (e.g., 10s sleep/echo) and verify completion notification arrives automatically. Next, ask it to start a local dummy HTTP daemon (`python3 -m http.server 0` with `IsDaemon=True`), wait for the turn to finish, verify the background task indicator stays visible while idle, and tap **Stop** on the task.
   - **Expected:** Non-daemon task completes cleanly inside the turn lifecycle; daemon task stays tracked even while idle and terminates cleanly when **Stop** is tapped.
 
-- **REG-2.2 — Pending Prompt + Attachment Retry After Auth Expiry**
+- [ ] **REG-2.2 — Pending Prompt + Attachment Retry After Auth Expiry**
   - **Steps:** Sign out, attach an image + type a prompt, tap Send to trigger the auth overlay, complete sign-in.
   - **Expected:** After sign-in completes, the pending prompt **and** its attachment automatically retry and succeed without losing the file.
 
-- **REG-2.3 — Existing Storage Cleanup Categories Still Function**
+- [ ] **REG-2.3 — Existing Storage Cleanup Categories Still Function**
   - **Steps:** In **Settings [⚙] → Storage & Cleanup**, run standard storage cleanup (caches/logs/WAL) while idle.
   - **Expected:** Storage breakdown updates accurately; installed Alpine packages (`apk`), SSH keys, API keys, and active conversations remain unaffected.
 
-- **REG-2.4 — Session Resume & History Loading After Force-Stop**
+- [ ] **REG-2.4 — Session Resume & History Loading After Force-Stop**
   - **Steps:** Force-stop Antigravity Studio from Android Recents, relaunch, open a previous conversation, and send a follow-up referencing an earlier message.
   - **Expected:** History loads intact and the agent remembers prior context cleanly via `session/resume`.
