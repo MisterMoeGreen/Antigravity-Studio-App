@@ -236,7 +236,53 @@ def _format_quota_reset(reset_time: str) -> str:
 
 _last_oauth_hydrate_miss_ts: float = 0.0
 OAUTH_VAULT_KEY = "__AGY_GOOGLE_OAUTH__"
+OAUTH_TOKEN_FILENAME = "antigravity-oauth-token"
+OAUTH_UNIFIED_TOKEN_FILENAME = "antigravity-oauth-token-unified"
+OAUTH_UNIFIED_SESSION_FLAG = "antigravity-oauth-token-unified-session"
+OAUTH_ALL_FILENAMES = (
+    OAUTH_TOKEN_FILENAME,
+    OAUTH_UNIFIED_TOKEN_FILENAME,
+    OAUTH_UNIFIED_SESSION_FLAG,
+)
 _last_synced_oauth_sha256: Optional[str] = None
+
+
+def _find_active_oauth_token_file(gemini_dir: Path) -> tuple[Optional[Path], bool]:
+    """Locates the active OAuth token file inside gemini_dir.
+    Supports both agy >= 1.6.7 unified OAuth (`antigravity-oauth-token-unified` +
+    `antigravity-oauth-token-unified-session`) and legacy `antigravity-oauth-token`.
+    Returns (path, is_unified).
+    """
+    unified_tok = gemini_dir / OAUTH_UNIFIED_TOKEN_FILENAME
+    unified_flag = gemini_dir / OAUTH_UNIFIED_SESSION_FLAG
+    if unified_tok.exists() and unified_flag.exists():
+        return unified_tok, True
+    legacy_tok = gemini_dir / OAUTH_TOKEN_FILENAME
+    if legacy_tok.exists():
+        return legacy_tok, False
+    if unified_tok.exists():
+        return unified_tok, True
+    return None, False
+
+
+def _has_valid_oauth_in_dir(gemini_dir: Path) -> tuple[Optional[Path], bool, Optional[str]]:
+    """Checks for a structurally valid OAuth token file in gemini_dir."""
+    tok_path, is_unified = _find_active_oauth_token_file(gemini_dir)
+    if tok_path is None or not tok_path.exists():
+        return None, False, None
+    try:
+        st = tok_path.stat()
+        if st.st_size < 50:
+            return None, False, None
+        raw_tok = tok_path.read_text(encoding="utf-8")
+        if len(raw_tok.strip()) < 50:
+            return None, False, None
+        data = json.loads(raw_tok)
+        if _is_valid_oauth_payload_dict(data):
+            return tok_path, is_unified, raw_tok
+    except Exception:
+        pass
+    return None, False, None
 
 
 def _is_valid_oauth_payload_dict(data: Any) -> bool:
@@ -265,23 +311,25 @@ def _is_valid_oauth_payload_dict(data: Any) -> bool:
 
 def is_oauth_token_valid() -> bool:
     """
-    Evaluates whether a valid Google OAuth credential token exists on disk.
+    Evaluates whether a valid Google OAuth credential token exists on disk
+    (supports both unified and legacy agy OAuth token files).
     Enforces existence, minimum file geometry (>50 bytes), JSON syntax, and expiry.
     """
-    token_file = GEMINI_DIR / "antigravity-oauth-token"
+    tok_file, _is_unified = _find_active_oauth_token_file(GEMINI_DIR)
     if (
-        not token_file.exists()
+        tok_file is None
         and os.environ.get("AGY_VAULT_PORT")
         and (time.time() - _last_oauth_hydrate_miss_ts) > 5.0
     ):
         hydrate_google_oauth_from_keystore()
-    if not token_file.exists():
+        tok_file, _is_unified = _find_active_oauth_token_file(GEMINI_DIR)
+    if tok_file is None or not tok_file.exists():
         return False
     try:
-        st = token_file.stat()
+        st = tok_file.stat()
         if st.st_size < 50:
             return False
-        data = json.loads(token_file.read_text(encoding="utf-8"))
+        data = json.loads(tok_file.read_text(encoding="utf-8"))
         return _is_valid_oauth_payload_dict(data)
     except Exception:
         return False
@@ -296,11 +344,11 @@ def get_google_account_info() -> dict[str, Any]:
     if not is_oauth_token_valid():
         return {"authenticated": False, "email": None, "auth_method": None, "api_key_auth": api_key_auth}
 
-    token_file = GEMINI_DIR / "antigravity-oauth-token"
+    token_file, _is_unified = _find_active_oauth_token_file(GEMINI_DIR)
     email: Optional[str] = None
     auth_method: Optional[str] = None
     try:
-        data = json.loads(token_file.read_text(encoding="utf-8"))
+        data = json.loads(token_file.read_text(encoding="utf-8")) if token_file else {}
         tok = data.get("token") if isinstance(data.get("token"), dict) else {}
         raw_email = data.get("id_token_email") or data.get("email") or tok.get("id_token_email") or tok.get("email")
         id_tok = data.get("id_token") or tok.get("id_token")
@@ -391,27 +439,37 @@ def wipe_file_zero_fill(path: Path) -> bool:
 
 
 def sync_google_oauth_to_keystore(force: bool = False) -> bool:
-    """Persists the runtime OAuth token file into Android KeystoreVault if present and changed."""
+    """Persists the runtime OAuth token file (unified or legacy) into Android KeystoreVault if changed."""
     global _last_synced_oauth_sha256, _last_oauth_hydrate_miss_ts
     if not os.environ.get("AGY_VAULT_PORT"):
         return False
-    token_file = GEMINI_DIR / "antigravity-oauth-token"
-    if not token_file.exists():
+    token_file, is_unified, raw_text = _has_valid_oauth_in_dir(GEMINI_DIR)
+    if not token_file or not raw_text:
         return False
     try:
-        raw_text = token_file.read_text(encoding="utf-8")
-        if len(raw_text.strip()) < 50:
-            return False
-        data = json.loads(raw_text)
-        if not _is_valid_oauth_payload_dict(data):
-            return False
-        digest = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+        if is_unified:
+            flag_path = GEMINI_DIR / OAUTH_UNIFIED_SESSION_FLAG
+            try:
+                flag_text = flag_path.read_text(encoding="utf-8") if flag_path.exists() else "1"
+            except Exception:
+                flag_text = "1"
+            vault_payload = json.dumps(
+                {
+                    "__agy_oauth_format__": "unified",
+                    "token_raw": raw_text,
+                    "session_flag": flag_text,
+                },
+                separators=(",", ":"),
+            )
+        else:
+            vault_payload = raw_text
+        digest = hashlib.sha256(vault_payload.encode("utf-8")).hexdigest()
         if not force and digest == _last_synced_oauth_sha256:
             return True
         res = query_keystore_vault(
             "save_key",
             name=OAUTH_VAULT_KEY,
-            value=raw_text,
+            value=vault_payload,
             description="Google Antigravity CLI OAuth Token",
         )
         if res.get("status") == "ok":
@@ -424,20 +482,13 @@ def sync_google_oauth_to_keystore(force: bool = False) -> bool:
 
 
 def hydrate_google_oauth_from_keystore() -> bool:
-    """Restores the OAuth token from KeystoreVault into 0600 runtime storage when missing on disk."""
+    """Restores the OAuth token (unified or legacy) from KeystoreVault into 0600 runtime storage."""
     global _last_synced_oauth_sha256, _last_oauth_hydrate_miss_ts
     if not os.environ.get("AGY_VAULT_PORT"):
         return False
-    token_file = GEMINI_DIR / "antigravity-oauth-token"
-    if token_file.exists():
-        try:
-            st = token_file.stat()
-            if st.st_size >= 50:
-                data = json.loads(token_file.read_text(encoding="utf-8"))
-                if _is_valid_oauth_payload_dict(data):
-                    return sync_google_oauth_to_keystore()
-        except Exception:
-            pass
+    existing_tok, _is_u, _raw = _has_valid_oauth_in_dir(GEMINI_DIR)
+    if existing_tok is not None:
+        return sync_google_oauth_to_keystore()
     try:
         res = query_keystore_vault("get_key", name=OAUTH_VAULT_KEY)
         if res.get("status") != "ok":
@@ -446,10 +497,23 @@ def hydrate_google_oauth_from_keystore() -> bool:
         val = res.get("value")
         if isinstance(val, str) and len(val.strip()) >= 50:
             data = json.loads(val)
-            if _is_valid_oauth_payload_dict(data):
+            if isinstance(data, dict) and data.get("__agy_oauth_format__") == "unified":
+                raw_inner = data.get("token_raw")
+                if isinstance(raw_inner, str) and len(raw_inner.strip()) >= 50:
+                    parsed_inner = json.loads(raw_inner)
+                    if _is_valid_oauth_payload_dict(parsed_inner):
+                        GEMINI_DIR.mkdir(parents=True, exist_ok=True)
+                        os.chmod(str(GEMINI_DIR), 0o700)
+                        atomic_write_secure(str(GEMINI_DIR / OAUTH_UNIFIED_TOKEN_FILENAME), raw_inner, mode=0o600)
+                        flag_val = str(data.get("session_flag") or "1")
+                        atomic_write_secure(str(GEMINI_DIR / OAUTH_UNIFIED_SESSION_FLAG), flag_val, mode=0o600)
+                        _last_synced_oauth_sha256 = hashlib.sha256(val.encode("utf-8")).hexdigest()
+                        _last_oauth_hydrate_miss_ts = 0.0
+                        return True
+            elif _is_valid_oauth_payload_dict(data):
                 GEMINI_DIR.mkdir(parents=True, exist_ok=True)
                 os.chmod(str(GEMINI_DIR), 0o700)
-                atomic_write_secure(str(token_file), val, mode=0o600)
+                atomic_write_secure(str(GEMINI_DIR / OAUTH_TOKEN_FILENAME), val, mode=0o600)
                 _last_synced_oauth_sha256 = hashlib.sha256(val.encode("utf-8")).hexdigest()
                 _last_oauth_hydrate_miss_ts = 0.0
                 return True
@@ -789,7 +853,7 @@ def get_agy_version() -> str:
     return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
 APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "131")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "132")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
@@ -7610,9 +7674,31 @@ class AntigravityStorageEngine:
         transcript_compact_path = logs_dir / "transcript.jsonl"
         if transcript_full_path.exists() and transcript_compact_path.exists():
             try:
-                full_mtime = transcript_full_path.stat().st_mtime
-                compact_mtime = transcript_compact_path.stat().st_mtime
-                transcript_path = transcript_full_path if full_mtime >= (compact_mtime - 2.0) else transcript_compact_path
+                full_st = transcript_full_path.stat()
+                compact_st = transcript_compact_path.stat()
+                if full_st.st_mtime >= (compact_st.st_mtime - 2.0):
+                    transcript_path = transcript_full_path
+                    # Guard against forked chats where agy created a fresh transcript_full.jsonl
+                    # containing only post-fork turns while transcript.jsonl holds full history.
+                    if compact_st.st_size > full_st.st_size:
+                        def _first_step_idx(p: Path) -> Optional[int]:
+                            try:
+                                with p.open("r", encoding="utf-8", errors="replace") as fh:
+                                    for ln in fh:
+                                        if ln.strip():
+                                            ev = json.loads(ln)
+                                            si = ev.get("step_index")
+                                            return int(si) if si is not None else None
+                            except Exception:
+                                return None
+                            return None
+
+                        f_start = _first_step_idx(transcript_full_path)
+                        c_start = _first_step_idx(transcript_compact_path)
+                        if f_start is not None and c_start is not None and c_start < f_start:
+                            transcript_path = transcript_compact_path
+                else:
+                    transcript_path = transcript_compact_path
             except Exception:
                 transcript_path = transcript_full_path
         elif transcript_full_path.exists():
@@ -10625,36 +10711,51 @@ class AgyProcessOrchestrator:
         update_app_settings(_mut_ws)
 
         # Lightweight transcript seeding (JSONL lines only; zero sqlite3.backup / brain copytree)
-        src_tx = BRAIN_DIR / orig_cid / ".system_generated" / "logs" / "transcript.jsonl"
-        dst_tx = BRAIN_DIR / new_cid / ".system_generated" / "logs" / "transcript.jsonl"
+        # Seed BOTH transcript.jsonl AND transcript_full.jsonl so agy's subsequent turns
+        # append onto the full history instead of creating a truncated transcript_full.jsonl.
+        src_logs = BRAIN_DIR / orig_cid / ".system_generated" / "logs"
+        dst_logs = BRAIN_DIR / new_cid / ".system_generated" / "logs"
+        src_compact = src_logs / "transcript.jsonl"
+        src_full = src_logs / "transcript_full.jsonl"
         seeded_steps = 0
-        if not dst_tx.exists() and src_tx.is_file():
-            max_step: Optional[int] = None
-            if clean_msg_id:
-                m_step = re.match(r"^step-(\d+)$", clean_msg_id)
-                if m_step:
-                    max_step = int(m_step.group(1))
+        max_step: Optional[int] = None
+        if clean_msg_id:
+            m_step = re.match(r"^step-(\d+)$", clean_msg_id)
+            if m_step:
+                max_step = int(m_step.group(1))
+
+        def _seed_jsonl(src_p: Path, dst_p: Path) -> int:
+            if dst_p.exists() or not src_p.is_file():
+                return 0
+            count = 0
             try:
                 kept_lines: list[str] = []
-                with src_tx.open("r", encoding="utf-8", errors="replace") as sf:
+                with src_p.open("r", encoding="utf-8", errors="replace") as sf:
                     for raw_line in sf:
                         if max_step is None:
                             kept_lines.append(raw_line)
-                            seeded_steps += 1
+                            count += 1
                             continue
                         try:
                             ev = json.loads(raw_line)
                             s_idx = ev.get("step_index")
                             if s_idx is None or int(s_idx) <= max_step:
                                 kept_lines.append(raw_line)
-                                seeded_steps += 1
+                                count += 1
                         except Exception:
                             kept_lines.append(raw_line)
                 if kept_lines:
-                    dst_tx.parent.mkdir(parents=True, exist_ok=True)
-                    dst_tx.write_text("".join(kept_lines), encoding="utf-8")
+                    dst_p.parent.mkdir(parents=True, exist_ok=True)
+                    dst_p.write_text("".join(kept_lines), encoding="utf-8")
             except Exception as tx_err:
-                logger.debug("Lightweight transcript seed skipped for fork %s: %s", new_cid, tx_err)
+                logger.debug("Lightweight transcript seed skipped (%s -> %s): %s", src_p.name, new_cid[:8], tx_err)
+                return 0
+            return count
+
+        seeded_compact = _seed_jsonl(src_compact, dst_logs / "transcript.jsonl")
+        full_source = src_full if src_full.is_file() else src_compact
+        seeded_full = _seed_jsonl(full_source, dst_logs / "transcript_full.jsonl")
+        seeded_steps = max(seeded_compact, seeded_full)
 
         orig_meta = self.storage.get_conversation_meta(orig_cid)
         base_title = orig_meta.get("title") or f"Session {orig_cid[:8]}"
@@ -10814,9 +10915,11 @@ class AgyProcessOrchestrator:
         self._auth_token_target = None
         if self._auth_temp_home:
             try:
-                temp_tok = Path(self._auth_temp_home) / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
-                if temp_tok.exists():
-                    wipe_file_zero_fill(temp_tok)
+                temp_gdir = Path(self._auth_temp_home) / ".gemini" / "antigravity-cli"
+                for fname in OAUTH_ALL_FILENAMES:
+                    temp_tok = temp_gdir / fname
+                    if temp_tok.exists():
+                        wipe_file_zero_fill(temp_tok)
                 shutil.rmtree(self._auth_temp_home, ignore_errors=True)
             except Exception:
                 pass
@@ -10829,12 +10932,13 @@ class AgyProcessOrchestrator:
             token_dir.chmod(0o700)
         except Exception:
             pass
-        token_src = token_dir / "antigravity-oauth-token"
-        if token_src.exists():
-            try:
-                token_src.chmod(0o600)
-            except Exception:
-                pass
+        for fname in OAUTH_ALL_FILENAMES:
+            token_src = token_dir / fname
+            if token_src.exists():
+                try:
+                    token_src.chmod(0o600)
+                except Exception:
+                    pass
         # Strictly purge any insecure legacy copies on shared storage
         legacy_candidates = [
             Path("/storage/emulated/0/Documents/AgyStudio/antigravity-oauth-token"),
@@ -10856,23 +10960,45 @@ class AgyProcessOrchestrator:
         self._pending_auth_prompt = None
         self._pending_auth_attachments = []
 
-        real_token_file = GEMINI_DIR / "antigravity-oauth-token"
-        isolated_target = bool(self._auth_token_target and self._auth_token_target != real_token_file)
+        target_gdir = self._auth_token_target.parent if self._auth_token_target else GEMINI_DIR
+        try:
+            isolated_target = target_gdir.resolve() != GEMINI_DIR.resolve()
+        except Exception:
+            isolated_target = bool(self._auth_temp_home)
         promoted = False
-        if isolated_target and self._auth_token_target.exists():
-            try:
-                raw_tok = self._auth_token_target.read_text(encoding="utf-8")
-                parsed_tok = json.loads(raw_tok)
-                if len(raw_tok) > 50 and _is_valid_oauth_payload_dict(parsed_tok):
+        if isolated_target:
+            src_tok, is_unified, raw_tok = _has_valid_oauth_in_dir(target_gdir)
+            if src_tok is not None and raw_tok:
+                try:
                     GEMINI_DIR.mkdir(parents=True, exist_ok=True)
                     os.chmod(str(GEMINI_DIR), 0o700)
-                    atomic_write_secure(str(real_token_file), raw_tok, mode=0o600)
+                    if is_unified:
+                        dst_tok = GEMINI_DIR / OAUTH_UNIFIED_TOKEN_FILENAME
+                        dst_flag = GEMINI_DIR / OAUTH_UNIFIED_SESSION_FLAG
+                        src_flag = target_gdir / OAUTH_UNIFIED_SESSION_FLAG
+                        try:
+                            flag_content = src_flag.read_text(encoding="utf-8") if src_flag.exists() else "1"
+                        except Exception:
+                            flag_content = "1"
+                        atomic_write_secure(str(dst_tok), raw_tok, mode=0o600)
+                        atomic_write_secure(str(dst_flag), flag_content, mode=0o600)
+                        legacy_old = GEMINI_DIR / OAUTH_TOKEN_FILENAME
+                        if legacy_old.exists():
+                            wipe_file_zero_fill(legacy_old)
+                        logger.info("Promoted newly authenticated unified OAuth token to %s", dst_tok)
+                    else:
+                        dst_tok = GEMINI_DIR / OAUTH_TOKEN_FILENAME
+                        atomic_write_secure(str(dst_tok), raw_tok, mode=0o600)
+                        for stale_u in (OAUTH_UNIFIED_TOKEN_FILENAME, OAUTH_UNIFIED_SESSION_FLAG):
+                            stale_p = GEMINI_DIR / stale_u
+                            if stale_p.exists():
+                                wipe_file_zero_fill(stale_p)
+                        logger.info("Promoted newly authenticated OAuth token to %s", dst_tok)
                     promoted = True
-                    logger.info("Promoted newly authenticated OAuth token to %s", real_token_file)
-                else:
-                    logger.warning("Refused promoting invalid OAuth payload from isolated HOME")
-            except Exception as exc:
-                logger.warning("Failed promoting OAuth token from isolated HOME: %s", exc)
+                except Exception as exc:
+                    logger.warning("Failed promoting OAuth token from isolated HOME: %s", exc)
+            else:
+                logger.warning("Refused promoting invalid/missing OAuth payload from isolated HOME")
 
         self._secure_oauth_token()
         self._cleanup_auth()
@@ -10949,7 +11075,7 @@ class AgyProcessOrchestrator:
             self.auth_watchdog_task.cancel()
             self.auth_watchdog_task = None
 
-        token_file = self._auth_token_target or (GEMINI_DIR / "antigravity-oauth-token")
+        target_gdir = self._auth_token_target.parent if self._auth_token_target else GEMINI_DIR
 
         try:
             proc.stdin.write((clean_code + "\n").encode("utf-8"))
@@ -10964,26 +11090,31 @@ class AgyProcessOrchestrator:
                 ((stdout_b or b"").decode("utf-8", "replace") + "\n" + (stderr_b or b"").decode("utf-8", "replace")).strip()
             )
 
-            token_valid = False
-            if token_file.exists():
-                try:
-                    raw_tok = token_file.read_text(encoding="utf-8")
-                    if len(raw_tok) > 50 and _is_valid_oauth_payload_dict(json.loads(raw_tok)):
-                        token_valid = True
-                except Exception:
-                    token_valid = False
+            found_tok, _is_u, _raw_t = _has_valid_oauth_in_dir(target_gdir)
+            token_valid = found_tok is not None
 
             if proc.returncode == 0 and token_valid:
                 await self._on_auth_success()
                 return True
 
             sanitized_tail = redact_sensitive_auth_output(output_tail[-300:])
-            logger.error("agy login --no-browser failed (rc=%s, token_valid=%s): %s", proc.returncode, token_valid, sanitized_tail)
+            found_names = sorted(p.name for p in target_gdir.iterdir()) if target_gdir.is_dir() else []
+            logger.error(
+                "agy login --no-browser failed (rc=%s, token_valid=%s, files=%s): %s",
+                proc.returncode,
+                token_valid,
+                found_names,
+                sanitized_tail,
+            )
             lowered_tail = output_tail.lower()
-            if "invalid_grant" in lowered_tail:
+            if "state mismatch" in lowered_tail:
+                err_hint = "Authorization state mismatch. Tap Sign In with Google again and copy the newest code."
+            elif "invalid_grant" in lowered_tail:
                 err_hint = "Google rejected the code (it may have expired or already been used). Please try again."
             elif "bad request" in lowered_tail:
                 err_hint = "The authorization code format was invalid. Please paste the code again."
+            elif proc.returncode == 0 and not token_valid:
+                err_hint = "Sign-in succeeded with Google, but credentials were not saved in the expected format. Please retry."
             else:
                 err_hint = "Google rejected the authorization code (expired or already used). Please try again."
             await self.broadcast({
@@ -11058,11 +11189,11 @@ class AgyProcessOrchestrator:
             logger.info("Initiating native `agy login --no-browser` OAuth flow...")
             try:
                 env = _clean_cli_subprocess_env({"TERM": "xterm-256color"})
-                real_token_file = GEMINI_DIR / "antigravity-oauth-token"
+                existing_real_tok, _ = _find_active_oauth_token_file(GEMINI_DIR)
                 already_signed_in = is_oauth_token_valid()
                 self._auth_is_reauth = bool(already_signed_in and standalone and not conversation_id)
 
-                if standalone or already_signed_in or real_token_file.exists():
+                if standalone or already_signed_in or (existing_real_tok is not None):
                     TMP_DIR.mkdir(parents=True, exist_ok=True)
                     temp_home = tempfile.mkdtemp(prefix="agy_auth_", dir=str(TMP_DIR))
                     os.chmod(temp_home, 0o700)
@@ -11073,12 +11204,12 @@ class AgyProcessOrchestrator:
                     temp_cfg_dir.mkdir(parents=True, exist_ok=True)
                     os.chmod(str(temp_cfg_dir), 0o700)
                     self._auth_temp_home = temp_home
-                    self._auth_token_target = temp_gemini_dir / "antigravity-oauth-token"
+                    self._auth_token_target = temp_gemini_dir / OAUTH_TOKEN_FILENAME
                     env["HOME"] = temp_home
                     env["XDG_CONFIG_HOME"] = str(temp_cfg_dir)
                 else:
                     self._auth_temp_home = None
-                    self._auth_token_target = real_token_file
+                    self._auth_token_target = GEMINI_DIR / OAUTH_TOKEN_FILENAME
 
                 proc = await asyncio.create_subprocess_exec(
                     os.environ.get("AGY_BIN", str(AGY_BIN)),
@@ -11179,14 +11310,9 @@ class AgyProcessOrchestrator:
                     async def _monitor_proc():
                         try:
                             rc = await proc.wait()
-                            tok_path = self._auth_token_target or (GEMINI_DIR / "antigravity-oauth-token")
-                            has_valid_tok = False
-                            if tok_path and tok_path.exists():
-                                try:
-                                    raw_t = tok_path.read_text(encoding="utf-8")
-                                    has_valid_tok = len(raw_t) > 50 and _is_valid_oauth_payload_dict(json.loads(raw_t))
-                                except Exception:
-                                    has_valid_tok = False
+                            mon_gdir = self._auth_token_target.parent if self._auth_token_target else GEMINI_DIR
+                            found_t, _is_u, _raw_t = _has_valid_oauth_in_dir(mon_gdir)
+                            has_valid_tok = found_t is not None
                             if rc == 0 and self.is_authenticating and self.auth_proc == proc and has_valid_tok:
                                 await self._on_auth_success()
                             elif self.is_authenticating and self.auth_proc == proc:
@@ -11235,13 +11361,14 @@ class AgyProcessOrchestrator:
             except Exception as exc:
                 logger.debug("agy logout best-effort call failed: %s", exc)
 
-            token_file = GEMINI_DIR / "antigravity-oauth-token"
-            try:
-                if token_file.exists():
-                    wipe_file_zero_fill(token_file)
-                    logger.info("Wiped OAuth token file on logout: %s", token_file)
-            except Exception as exc:
-                logger.warning("Failed removing OAuth token file: %s", exc)
+            for fname in OAUTH_ALL_FILENAMES:
+                token_file = GEMINI_DIR / fname
+                try:
+                    if token_file.exists():
+                        wipe_file_zero_fill(token_file)
+                        logger.info("Wiped OAuth file on logout: %s", token_file)
+                except Exception as exc:
+                    logger.warning("Failed removing OAuth file %s: %s", fname, exc)
             _last_synced_oauth_sha256 = None
             query_keystore_vault("delete_key", name=OAUTH_VAULT_KEY)
             _last_oauth_hydrate_miss_ts = time.time()
