@@ -260,40 +260,40 @@ In `v1.9.5`, pruned, aborted, or headless sessions frequently remain stuck at th
 
 ### 6.1 Feature & Fix Verification Tests
 
-- **MT-1.1 — Engine Version Floor Gate (`< 1.6.6` Upgrade Prompt)**
+- [x] **MT-1.1 — Engine Version Floor Gate (`< 1.6.6` Upgrade Prompt)** *(PASSED — 2026-12-31)*
   - **Precondition:** Device has `agy < 1.6.6` installed (e.g., `v1.5.26`), then `v1.10.0` APK is installed in-place.
   - **Steps:** Launch the app, open any chat, and send a short prompt (e.g., `"hello"`).
   - **Expected:** Turn is blocked cleanly without crashing; an error card (`Antigravity CLI Engine Update Required`) explains the version is below `v1.6.6` and directs to **Settings [⚙] → Software Updates**.
 
-- **MT-1.2 — Engine Update, Dry-Run Gate & Immediate Live Switch**
+- [x] **MT-1.2 — Engine Update, Dry-Run Gate & Immediate Live Switch** *(PASSED — 2026-12-31)*
   - **Steps:** Open **Settings [⚙] → Software Updates → Antigravity CLI Engine**, tap **Update / Install Engine**, and wait for progress to reach 100%. Return to chat and send `/version`.
   - **Expected:** Progress steps cleanly through Downloading → Extracting → Patching → Verifying → Ready. `/version` immediately reports App `1.10.0` and CLI `>= 1.6.6` (no force-close needed), and normal prompts succeed right away.
 
-- **MT-1.3 — `xhigh` & `max` Reasoning Effort Selection & Persistence**
+- [ ] **MT-1.3 — `xhigh` & `max` Reasoning Effort Selection & Persistence**
   - **Steps:** Tap the **Model** pill, pick a model supporting `xhigh`/`max` (e.g., `gemini-4-neon`), tap **XHigh** (verify label capitalization), send a prompt, then force-close and reopen the app. Repeat via `/effort max` in chat.
   - **Expected:** `XHigh` / `Max` button highlights cleanly, persists across app restarts, and `/effort` card displays the updated effort and supported levels (not hardcoded `low | medium | high`).
 
-- **MT-1.4 — Cross-Model Switching & Per-Family Default Effort**
+- [x] **MT-1.4 — Cross-Model Switching & Per-Family Default Effort** *(PASSED — 2026-12-31)*
   - **Steps:** With `xhigh` active on a supporting model, open the **Model** sheet and switch to a model that does not support `xhigh` (or a model with no reasoning effort). Send a prompt.
   - **Expected:** No error or rejected `thought_level` failure occurs; the UI reflects the target model's valid effort or `UNSUPPORTED`, and the turn completes cleanly using the model's family default.
 
-- **MT-1.5 — Hands-Free Normal Execution (Zero Prompt Fatigue)**
+- [x] **MT-1.5 — Hands-Free Normal Execution (Zero Prompt Fatigue)** *(PASSED — 2026-12-31)*
   - **Steps:** In `default` mode, ask the agent to read a file, make a small edit in a test file, and run a normal command (e.g., `"check git status"`).
   - **Expected:** All reads, edits, and standard shell/MCP calls execute silently with zero permission popups (`--dangerously-skip-permissions` remains active).
 
-- **MT-1.6 — Forced Permission Escalation & Fail-Closed Behavior**
+- [ ] **MT-1.6 — Forced Permission Escalation & Fail-Closed Behavior**
   - **Steps:** Trigger one of `agy`'s forced escalations (e.g., add a temporary `ask` rule for a benign tool/command in `~/.gemini/antigravity-cli/settings.json` via chat, or invoke a built-in protected command). First test tapping **Deny**, then re-trigger and tap **Allow once**, then re-trigger and tap **Stop/Cancel** on the turn.
   - **Expected:** Escalation does **not** blindly auto-approve. **Deny** rejects the tool cleanly; **Allow once** executes it; cancelling the turn dismisses the prompt and fails closed without executing the command.
 
-- **MT-1.7 — Native ACP Image Attachment Delivery**
+- [x] **MT-1.7 — Native ACP Image Attachment Delivery** *(PASSED — 2026-12-31)*
   - **Steps:** Tap the attach button, pick a clear photo or screenshot containing readable text/numbers, and ask `"What text or numbers are visible in this image? Reply without running any shell or Python tools."`
   - **Expected:** The model accurately reads the image content directly from the ACP `image` content block without needing to invoke `read_file` or Python scripts.
 
-- **MT-1.8 — Cross-Tool Skills (`~/.agents/skills`), Precedence & Versioned Skills**
+- [x] **MT-1.8 — Cross-Tool Skills (`~/.agents/skills`), Precedence & Versioned Skills** *(PASSED — 2026-12-31)*
   - **Steps:** Ask the agent to create a test skill in `~/.agents/skills/test-cross-skill/SKILL.md`, a colliding skill name in both `~/.agents/skills/collide-skill/` and `~/.gemini/config/skills/collide-skill/`, and a versioned skill in `~/.agents/skills/ver-skill/1.0.0/SKILL.md` + `2.0.0/SKILL.md`. Open **Settings [⚙] → Skills**.
   - **Expected:** `test-cross-skill` appears with its source badge; `collide-skill` resolves to the `~/.gemini/config/skills/` copy; `ver-skill` shows only one entry pointing to `2.0.0` (or `stable` if present); tapping to view loads content cleanly. Clean up test skills afterward.
 
-- **MT-1.9 — Ghost / Empty-Stub Sidebar Session Cleanup & Zero-Time Guard**
+- [x] **MT-1.9 — Ghost / Empty-Stub Sidebar Session Cleanup & Zero-Time Guard** *(PASSED — 2026-12-31)*
   - **Steps:** Open the conversation drawer and scroll to the bottom where old `Session <8chars> · 0 steps · 739980d ago` entries previously appeared. Also start a new chat and immediately cancel before any response completes, then verify after cleanup.
   - **Expected:** No `0 steps · 739980d ago` ghost rows remain in the sidebar; real historical conversations (including older ones with real transcripts) remain intact with valid relative dates.
 

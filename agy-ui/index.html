@@ -4047,9 +4047,9 @@
       </button>
     </div>
     <div style="padding:0 16px 12px;max-height:55vh;overflow-y:auto;">
-      <div id="permSheetReason" style="font-size:12.5px;color:#fbbf24;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.28);border-radius:8px;padding:8px 10px;margin-bottom:10px;line-height:1.35;"></div>
+      <div id="permSheetReason" style="font-size:12.5px;color:var(--accent-amber);background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.28);border-radius:8px;padding:8px 10px;margin-bottom:10px;line-height:1.35;"></div>
       <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:4px;">Tool: <strong id="permSheetTool" style="color:var(--text-primary);font-family:var(--font-mono);"></strong></div>
-      <pre id="permSheetTarget" style="margin:0 0 10px;padding:10px;background:var(--bg-card,#0f172a);border:1px solid var(--border-subtle);border-radius:8px;font-family:var(--font-mono);font-size:12px;color:var(--text-primary);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow-y:auto;"></pre>
+      <pre id="permSheetTarget" style="margin:0 0 10px;padding:10px;background:var(--code-bg);border:1px solid var(--border-subtle);border-radius:8px;font-family:var(--font-mono);font-size:12px;color:var(--text-primary);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow-y:auto;"></pre>
       <div id="permSheetDiffs" style="display:flex;flex-direction:column;gap:8px;"></div>
     </div>
     <div id="permSheetActions" style="display:flex;flex-wrap:wrap;gap:8px;padding:8px 16px 4px;border-top:1px solid var(--border-subtle);"></div>
@@ -6803,13 +6803,22 @@
         return low.charAt(0).toUpperCase() + low.slice(1);
       }
 
+      function getEffectiveEffortForModel(modelId, explicitEffort) {
+        const baseId = (modelId || '').replace(/-(low|medium|high|xhigh|max)$/i, '');
+        const currentMeta = (state.models || []).find(m => m.id === baseId);
+        const supported = (currentMeta && currentMeta.supported_efforts) || [];
+        if (supported.length === 0) return null;
+        if (explicitEffort && supported.includes(explicitEffort)) return explicitEffort;
+        return (currentMeta && currentMeta.default_effort) || null;
+      }
+
       function updateConfigPills(cfg) {
         if (!cfg) return;
         if (cfg.models) state.models = cfg.models;
         if (cfg.modes) state.modes = cfg.modes;
         if (cfg.efforts) state.efforts = cfg.efforts;
         if (cfg.model_efforts && typeof cfg.model_efforts === 'object') {
-          state.modelEfforts = { ...state.modelEfforts, ...cfg.model_efforts };
+          state.modelEfforts = { ...cfg.model_efforts };
         }
         if ('conversation_id' in cfg && cfg.conversation_id !== undefined) {
           if (!state.isExplicitDraft || cfg.force_switch) {
@@ -6826,15 +6835,16 @@
             if (state.effort) localStorage.setItem('agy_user_effort', state.effort);
             else localStorage.removeItem('agy_user_effort');
           } catch (e) {}
-          if (labelEffort) labelEffort.textContent = formatEffortLabel(state.effort);
+        }
+        const effToShow = getEffectiveEffortForModel(state.model, state.effort);
+        if (labelEffort) {
+          labelEffort.textContent = formatEffortLabel(effToShow);
         }
         if (labelModel && state.model) {
           const activeBaseId = state.model.replace(/-(low|medium|high|xhigh|max)$/i, '');
-          const currentMeta = (state.models || []).find(m => m.id === activeBaseId);
-          const supported = currentMeta ? (currentMeta.supported_efforts || []) : [];
           let cleanName = activeBaseId.replace(/^gemini-/, '').replace(/^claude-/, '').replace(/^gpt-/, '');
-          if (supported.length > 0 && state.effort && supported.includes(state.effort)) {
-            labelModel.textContent = `${cleanName} · ${formatEffortLabel(state.effort)}`;
+          if (effToShow) {
+            labelModel.textContent = `${cleanName} · ${formatEffortLabel(effToShow)}`;
           } else {
             labelModel.textContent = cleanName;
           }
@@ -8890,10 +8900,10 @@
         if (diffsEl) {
           const diffs = Array.isArray(active.diffs) ? active.diffs : [];
           diffsEl.innerHTML = diffs.map((d, i) => `
-            <details style="border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden;background:var(--bg-card,#0f172a);" ${i === 0 ? 'open' : ''}>
+            <details style="border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden;background:var(--code-bg);" ${i === 0 ? 'open' : ''}>
               <summary style="padding:8px 10px;min-height:44px;display:flex;align-items:center;font-size:12px;font-family:var(--font-mono);color:var(--text-secondary);cursor:pointer;touch-action:manipulation;">${escapeHtml(d.path || `Edit ${i + 1}`)}</summary>
-              <pre style="margin:0;padding:8px 10px;font-size:11.5px;font-family:var(--font-mono);background:rgba(239,68,68,0.12);color:#fca5a5;white-space:pre-wrap;word-break:break-word;">- ${escapeHtml(d.old_text || '')}</pre>
-              <pre style="margin:0;padding:8px 10px;font-size:11.5px;font-family:var(--font-mono);background:rgba(34,197,94,0.12);color:#86efac;white-space:pre-wrap;word-break:break-word;">+ ${escapeHtml(d.new_text || '')}</pre>
+              <pre style="margin:0;padding:8px 10px;font-size:11.5px;font-family:var(--font-mono);background:rgba(239,68,68,0.12);color:var(--accent-rose);white-space:pre-wrap;word-break:break-word;">- ${escapeHtml(d.old_text || '')}</pre>
+              <pre style="margin:0;padding:8px 10px;font-size:11.5px;font-family:var(--font-mono);background:rgba(34,197,94,0.12);color:var(--accent-emerald);white-space:pre-wrap;word-break:break-word;">+ ${escapeHtml(d.new_text || '')}</pre>
             </details>
           `).join('');
         }
@@ -8913,10 +8923,10 @@
             btn.textContent = opt.name || opt.optionId || 'Select';
             btn.style.cssText = 'flex:1 1 120px;min-height:44px;padding:10px 12px;border-radius:10px;font-weight:600;font-size:13.5px;cursor:pointer;touch-action:manipulation;border:1px solid var(--border-subtle);' +
               (isReject
-                ? 'background:rgba(239,68,68,0.16);color:#fca5a5;border-color:rgba(239,68,68,0.35);'
+                ? 'background:rgba(239,68,68,0.16);color:var(--accent-rose);border-color:rgba(239,68,68,0.35);'
                 : isAllowOnce
                   ? 'background:var(--accent-primary,#6366f1);color:#fff;border-color:transparent;'
-                  : 'background:var(--surface-elevated,#1e293b);color:var(--text-primary);');
+                  : 'background:var(--bg-elevated);color:var(--text-primary);');
             const fire = (ev) => {
               if (ev && ev.type === 'touchend') ev.preventDefault();
               if (answered) return;
@@ -9658,10 +9668,21 @@
         const supportedEfforts = currentModel ? (currentModel.supported_efforts || []) : ['low', 'medium', 'high', 'xhigh', 'max'];
         const hasEffortSupport = supportedEfforts.length > 0;
         const displayEfforts = ['low', 'medium', 'high', ...supportedEfforts.filter(e => !['low', 'medium', 'high'].includes(e))];
+        const effectiveEffort = getEffectiveEffortForModel(activeBaseId, state.effort);
 
-        let effortValDisplay = hasEffortSupport
-          ? escapeHtml(state.effort ? formatEffortLabel(state.effort).toUpperCase() : 'DEFAULT')
-          : '<span style="color:var(--text-muted);font-size:11px;font-weight:500;">UNSUPPORTED</span>';
+        let effortValDisplay;
+        if (!hasEffortSupport) {
+          effortValDisplay = '<span style="color:var(--text-muted);font-size:11px;font-weight:500;">UNSUPPORTED</span>';
+        } else if (effectiveEffort) {
+          const isExplicit = Boolean(state.effort && supportedEfforts.includes(state.effort));
+          effortValDisplay = escapeHtml(
+            isExplicit
+              ? formatEffortLabel(effectiveEffort).toUpperCase()
+              : `${formatEffortLabel(effectiveEffort).toUpperCase()} (DEFAULT)`
+          );
+        } else {
+          effortValDisplay = 'DEFAULT';
+        }
 
         let effortHtml = `
           <div class="sheet-effort-section ${hasEffortSupport ? '' : 'disabled'}">
@@ -9672,7 +9693,7 @@
             <div class="sheet-effort-btns">
               ${displayEfforts.map(ef => {
                 const isSupported = hasEffortSupport && supportedEfforts.includes(ef);
-                const isActive = hasEffortSupport && ef === state.effort && isSupported;
+                const isActive = hasEffortSupport && ef === effectiveEffort && isSupported;
                 return `
                   <button class="sheet-effort-btn ${isActive ? 'active' : ''} ${!isSupported ? 'disabled' : ''}" 
                           data-effort="${ef}" 

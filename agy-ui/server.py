@@ -7955,15 +7955,23 @@ class AgyProcessOrchestrator:
             self._acp_applied_effort.pop(acp_sid, None)
             self._acp_default_effort.pop(acp_sid, None)
 
-    def _record_acp_default_effort(self, acp_sid: str, session_res: Any) -> None:
-        if not acp_sid or not isinstance(session_res, dict):
-            return
+    def _extract_acp_thought_level(self, session_res: Any) -> Optional[str]:
+        if not isinstance(session_res, dict):
+            return None
         for opt in (session_res.get("configOptions") or []):
             if isinstance(opt, dict) and (opt.get("id") == "thought_level" or opt.get("category") == "thought_level"):
                 cur_val = opt.get("currentValue")
                 if isinstance(cur_val, str) and cur_val.strip():
-                    self._acp_default_effort[acp_sid] = cur_val.strip().lower()
+                    return cur_val.strip().lower()
                 break
+        return None
+
+    def _record_acp_default_effort(self, acp_sid: str, session_res: Any) -> None:
+        if not acp_sid:
+            return
+        cur = self._extract_acp_thought_level(session_res)
+        if cur:
+            self._acp_default_effort[acp_sid] = cur
 
     async def recycle_acp_daemon(self) -> None:
         """Terminates and restarts the agy acp daemon to purge in-memory conversation state (ARGON-18-02)."""
@@ -8814,7 +8822,12 @@ class AgyProcessOrchestrator:
         raw_reason = auto_review.get("reason") or auto_review.get("category") or "Escalated tool action requires confirmation"
         reason = escape_untrusted_display(raw_reason, 300)
         raw_target = tool_call.get("rawInput") or tool_call.get("args") or tool_call.get("title") or ""
-        if isinstance(raw_target, (dict, list)):
+        if isinstance(raw_target, dict) and raw_target.get("CommandLine"):
+            target_str = f"$ {raw_target['CommandLine']}"
+            summary = raw_target.get("toolSummary")
+            if summary:
+                target_str += f"\n{summary}"
+        elif isinstance(raw_target, (dict, list)):
             try:
                 target_str = json.dumps(raw_target, ensure_ascii=False, indent=2)
             except Exception:
@@ -9258,6 +9271,7 @@ class AgyProcessOrchestrator:
 
                 # Synchronize dynamic configuration options
                 clean_model = ctx.model
+                acp_current_effort: Optional[str] = None
                 if clean_model:
                     try:
                         model_res = await self.acp_call("session/set_config_option", {
@@ -9265,34 +9279,52 @@ class AgyProcessOrchestrator:
                             "configId": "model",
                             "value": clean_model,
                         }, timeout=10.0)
-                        self._record_acp_default_effort(acp_session_id, model_res)
+                        acp_current_effort = self._extract_acp_thought_level(model_res)
                     except Exception as e:
                         logger.debug("Failed to set model in ACP: %s", e)
 
                 effective_effort = resolve_family_effort(clean_model, ctx.effort, self.discovered_models)
                 if effective_effort:
                     try:
-                        await self.acp_call("session/set_config_option", {
+                        eff_res = await self.acp_call("session/set_config_option", {
                             "sessionId": acp_session_id,
                             "configId": "thought_level",
                             "value": effective_effort,
                         }, timeout=10.0)
-                        self._acp_applied_effort[acp_session_id] = effective_effort
+                        live_ef = self._extract_acp_thought_level(eff_res)
+                        self._acp_applied_effort[acp_session_id] = live_ef or effective_effort
                     except Exception as e:
                         logger.debug("Failed to set thought_level in ACP: %s", e)
-                elif self._acp_applied_effort.get(acp_session_id):
-                    default_ef = self._acp_default_effort.get(acp_session_id)
-                    try:
-                        if default_ef:
-                            await self.acp_call("session/set_config_option", {
+                else:
+                    base_id = _normalize_base_model(clean_model)
+                    family_default: Optional[str] = None
+                    model_known = False
+                    for dm in (self.discovered_models or []):
+                        if dm.get("id") == base_id:
+                            model_known = True
+                            family_default = dm.get("default_effort")
+                            break
+                    if not model_known:
+                        family_default = self._acp_default_effort.get(acp_session_id)
+
+                    prev_applied = self._acp_applied_effort.get(acp_session_id)
+                    if family_default and (
+                        acp_current_effort != family_default
+                        or (prev_applied is not None and prev_applied != family_default)
+                    ):
+                        try:
+                            eff_res = await self.acp_call("session/set_config_option", {
                                 "sessionId": acp_session_id,
                                 "configId": "thought_level",
-                                "value": default_ef,
+                                "value": family_default,
                             }, timeout=10.0)
-                    except Exception as e:
-                        logger.debug("Failed to reset thought_level to default in ACP: %s", e)
-                    finally:
-                        self._acp_applied_effort[acp_session_id] = None
+                            live_ef = self._extract_acp_thought_level(eff_res)
+                            self._acp_applied_effort[acp_session_id] = live_ef or family_default
+                        except Exception as e:
+                            logger.debug("Failed to reset thought_level to family default in ACP: %s", e)
+                            self._acp_applied_effort[acp_session_id] = acp_current_effort
+                    else:
+                        self._acp_applied_effort[acp_session_id] = acp_current_effort
 
                 if ctx.mode and ctx.mode not in ("auto", "standard"):
                     try:
@@ -11974,12 +12006,15 @@ class AgyWebServer:
                         }
 
                     if effort and effort not in base_models[base_id]["supported_efforts"]:
+                        if base_models[base_id]["default_effort"] is None:
+                            base_models[base_id]["default_effort"] = effort
                         base_models[base_id]["supported_efforts"].append(effort)
 
                 effort_order = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
                 for bm in base_models.values():
                     if bm["supported_efforts"]:
                         bm["supported_efforts"].sort(key=lambda x: effort_order.get(x, 99))
+                    else:
                         bm["default_effort"] = None
                     models.append(bm)
                 self.orchestrator.discovered_models = models
