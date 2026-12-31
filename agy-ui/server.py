@@ -853,7 +853,7 @@ def get_agy_version() -> str:
     return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
 APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "132")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "133")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
@@ -8335,6 +8335,15 @@ def _normalize_base_model(model_id: Optional[str]) -> str:
     return re.sub(r"-(low|medium|high|xhigh|max)$", "", str(model_id).strip(), flags=re.IGNORECASE)
 
 
+def _is_model_available(model_id: Optional[str], discovered_models: list[dict[str, Any]]) -> bool:
+    if not model_id:
+        return False
+    if not discovered_models:
+        return True
+    base_id = _normalize_base_model(model_id)
+    return any(dm.get("id") == base_id for dm in discovered_models if isinstance(dm, dict))
+
+
 def resolve_family_effort(
     model_id: Optional[str],
     explicit_effort: Optional[str],
@@ -8464,7 +8473,7 @@ class SessionExecutionContext:
     title: str = ""
     current_action: str = ""
     active_prompt: str = ""
-    model: str = "gemini-3.8-flash"
+    model: str = ""
     mode: str = "default"
     effort: Optional[str] = None
     active_proc: Optional[asyncio.subprocess.Process] = None
@@ -8538,6 +8547,7 @@ class AgyProcessOrchestrator:
         self._pending_permissions: dict[str, dict[str, Any]] = {}
         self._acp_applied_effort: dict[str, Optional[str]] = {}
         self._acp_default_effort: dict[str, Optional[str]] = {}
+        self._acp_default_model: Optional[str] = None
         self._needs_acp_recycle: bool = False
 
         # In-app Google Authentication lifecycle state
@@ -8553,6 +8563,11 @@ class AgyProcessOrchestrator:
         self.on_auth_success_cb: Optional[Any] = None
         self._pending_auth_prompt: Optional[str] = None
         self._pending_auth_attachments: list[dict[str, Any]] = []
+        self._pending_auth_cid: Optional[str] = None
+        self._pending_auth_workspace: Optional[str] = None
+        self._pending_auth_model: Optional[str] = None
+        self._pending_auth_mode: Optional[str] = None
+        self._pending_auth_effort: Any = _UNSET
         self._auth_required_detected: bool = False
         self._auth_temp_home: Optional[str] = None
         self._auth_token_target: Optional[Path] = None
@@ -8646,31 +8661,71 @@ class AgyProcessOrchestrator:
                 return s.active_proc
         return None
 
+    def _clear_pending_auth(self) -> None:
+        self._pending_auth_prompt = None
+        self._pending_auth_attachments = []
+        self._pending_auth_cid = None
+        self._pending_auth_workspace = None
+        self._pending_auth_model = None
+        self._pending_auth_mode = None
+        self._pending_auth_effort = _UNSET
+
+    def reconcile_models_with_discovered(self) -> bool:
+        """Clears stale/retired model defaults no longer returned by `agy models`."""
+        if not self.discovered_models:
+            return False
+        changed = False
+        if self.default_model and not _is_model_available(self.default_model, self.discovered_models):
+            logger.info("Clearing retired default_model '%s' (not in discovered models)", self.default_model)
+            self.default_model = None
+            self.default_effort = None
+            changed = True
+            try:
+                def _clear_def(cur: dict[str, Any]) -> None:
+                    cur.pop("default_model", None)
+                    cur.pop("default_effort", None)
+                update_app_settings(_clear_def)
+            except Exception:
+                pass
+        fallback = self._acp_default_model or ""
+        if self.draft_context.model and not _is_model_available(self.draft_context.model, self.discovered_models):
+            self.draft_context.model = fallback
+            self.draft_context.effort = None
+            changed = True
+        active_ctx = self._sessions.get(self.active_view_cid) if self.active_view_cid else None
+        if active_ctx and active_ctx.model and not _is_model_available(active_ctx.model, self.discovered_models):
+            active_ctx.model = fallback
+            active_ctx.effort = None
+            changed = True
+        return changed
+
     def _global_defaults(self) -> tuple[str, str, Optional[str]]:
-        """Return (model, mode, effort) from global persistent defaults or discovery (never from active session)."""
+        """Return (model, mode, effort) from valid persistent defaults or ACP server default."""
         if self.default_model:
-            eff = resolve_family_effort(self.default_model, self.default_effort, self.discovered_models)
-            return self.default_model, self.default_mode, eff
+            if self.discovered_models and not _is_model_available(self.default_model, self.discovered_models):
+                self.default_model = None
+                self.default_effort = None
+            else:
+                eff = resolve_family_effort(self.default_model, self.default_effort, self.discovered_models)
+                return self.default_model, self.default_mode, eff
 
         settings = load_app_settings()
         saved_model = settings.get("default_model")
         saved_effort = settings.get("default_effort")
         saved_mode = settings.get("default_mode")
+        if saved_mode:
+            self.default_mode = saved_mode
         if saved_model:
-            self.default_model = saved_model
-            self.default_effort = resolve_family_effort(saved_model, saved_effort, self.discovered_models)
-            if saved_mode:
-                self.default_mode = saved_mode
-            return self.default_model, self.default_mode, self.default_effort
-
-        default_model = "gemini-3.8-flash"
-        if self.discovered_models:
-            model_ids = [m["id"] for m in self.discovered_models]
-            if "gemini-3.8-flash" in model_ids:
-                default_model = "gemini-3.8-flash"
+            if self.discovered_models and not _is_model_available(saved_model, self.discovered_models):
+                self.default_model = None
             else:
-                default_model = self.discovered_models[0]["id"]
-        eff = resolve_family_effort(default_model, self.default_effort, self.discovered_models)
+                self.default_model = saved_model
+                self.default_effort = resolve_family_effort(saved_model, saved_effort, self.discovered_models)
+                return self.default_model, self.default_mode, self.default_effort
+
+        # Empty string defers to agy acp's live server default (never hardcode retired models)
+        default_model = self._acp_default_model or ""
+        eff = resolve_family_effort(default_model, self.default_effort, self.discovered_models) if default_model else None
         return default_model, self.default_mode, eff
 
     def _active_view_defaults(self) -> tuple[str, str, Optional[str]]:
@@ -8921,6 +8976,29 @@ class AgyProcessOrchestrator:
                 break
         return None
 
+    def _extract_acp_model(self, session_res: Any) -> Optional[str]:
+        if not isinstance(session_res, dict):
+            return None
+        for opt in (session_res.get("configOptions") or []):
+            if isinstance(opt, dict) and (opt.get("id") == "model" or opt.get("category") == "model"):
+                cur_val = opt.get("currentValue")
+                if isinstance(cur_val, str) and cur_val.strip():
+                    return _normalize_base_model(cur_val)
+                break
+        models_obj = session_res.get("models")
+        if isinstance(models_obj, dict):
+            cur_id = models_obj.get("currentModelId")
+            if isinstance(cur_id, str) and cur_id.strip():
+                return _normalize_base_model(cur_id)
+        return None
+
+    def _record_acp_session_defaults(self, acp_sid: str, session_res: Any) -> Optional[str]:
+        self._record_acp_default_effort(acp_sid, session_res)
+        live_model = self._extract_acp_model(session_res)
+        if live_model:
+            self._acp_default_model = live_model
+        return live_model
+
     def _record_acp_default_effort(self, acp_sid: str, session_res: Any) -> None:
         if not acp_sid:
             return
@@ -8947,6 +9025,7 @@ class AgyProcessOrchestrator:
             self._acp_session_to_cid.clear()
             self._acp_applied_effort.clear()
             self._acp_default_effort.clear()
+            self._acp_default_model = None
             self._acp_available_commands.clear()
             self._acp_capture_buffers.clear()
             self._acp_supports_fork = False
@@ -9944,9 +10023,9 @@ class AgyProcessOrchestrator:
             "--dangerously-skip-permissions",
             "--output-format",
             "stream-json",
-            "--model",
-            clean_model,
         ]
+        if clean_model:
+            args.extend(["--model", clean_model])
 
         # Determine if this model dynamically supports reasoning effort
         supports_effort = False
@@ -10104,9 +10183,9 @@ class AgyProcessOrchestrator:
             ctx.waiting_input = False
             ctx.pending_question = None
             ctx.is_running = True
-            ctx.current_action = f"Running ({ctx.model})"
+            ctx.current_action = f"Running ({ctx.model or 'default'})"
             ctx.active_prompt = prompt
-            ctx.active_snapshot = TurnSnapshot(turn_id=turn_id, model=ctx.model)
+            ctx.active_snapshot = TurnSnapshot(turn_id=turn_id, model=ctx.model or "default")
             self._auth_required_detected = False
             stop_reason = "end_turn"
 
@@ -10151,7 +10230,12 @@ class AgyProcessOrchestrator:
                     logger.info("No valid OAuth token, GEMINI_API_KEY, or AGY_ADC_AUTH configured. Triggering auth overlay...")
                     self._pending_auth_prompt = prompt
                     self._pending_auth_attachments = attachments or []
-                    self.auth_cid = cid
+                    self._pending_auth_cid = cid or None
+                    self._pending_auth_workspace = ctx.workspace
+                    self._pending_auth_model = ctx.model
+                    self._pending_auth_mode = ctx.mode
+                    self._pending_auth_effort = ctx.effort
+                    self.auth_cid = self._pending_auth_cid
                     await self.broadcast(
                         {
                             "type": "auth_required",
@@ -10189,6 +10273,7 @@ class AgyProcessOrchestrator:
                                 pass
 
                 # Resolve or initialize ACP session
+                live_acp_model: Optional[str] = None
                 acp_session_id = self._acp_sessions.get(cid)
                 if not acp_session_id:
                     if is_new_session or not cid:
@@ -10215,7 +10300,7 @@ class AgyProcessOrchestrator:
                                 self.active_view_cid = real_cid
                                 final_cid = real_cid
                                 acp_session_id = real_cid
-                                self._record_acp_default_effort(real_cid, new_res)
+                                live_acp_model = self._record_acp_session_defaults(real_cid, new_res)
                                 self.storage.update_conversation_workspace(real_cid, ctx.workspace)
                                 save_persisted_session_config(real_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
                                 d_model, d_mode, d_effort = self._global_defaults()
@@ -10261,21 +10346,21 @@ class AgyProcessOrchestrator:
                                 # Primary: session/resume restores session without replaying history (ARGON-18-01)
                                 resume_res = await self.acp_call("session/resume", {"sessionId": cid, "cwd": str(ws_candidate or HOME_DIR), "workspaceUris": [ws_uri]}, timeout=15.0)
                                 acp_session_id = cid
-                                self._record_acp_default_effort(acp_session_id, resume_res)
+                                live_acp_model = self._record_acp_session_defaults(acp_session_id, resume_res)
                             except Exception as resume_err:
                                 logger.debug("session/resume failed for %s, trying session/load: %s", cid, resume_err)
                                 try:
                                     # Fallback 1: session/load restores session history without history fracture
                                     load_res = await self.acp_call("session/load", {"sessionId": cid, "cwd": str(ws_candidate or HOME_DIR)}, timeout=30.0)
                                     acp_session_id = cid
-                                    self._record_acp_default_effort(acp_session_id, load_res)
+                                    live_acp_model = self._record_acp_session_defaults(acp_session_id, load_res)
                                 except Exception as load_err:
                                     logger.debug("session/load failed for %s, falling back to session/new: %s", cid, load_err)
                                     load_new = await self.acp_call("session/new", {"cwd": str(ws_candidate or HOME_DIR), "workspaceUris": [ws_uri]}, timeout=30.0)
                                     real_cid = str(load_new.get("sessionId") or cid)
                                     acp_session_id = real_cid
                                     self._acp_session_to_cid[real_cid] = cid
-                                    self._record_acp_default_effort(acp_session_id, load_new)
+                                    live_acp_model = self._record_acp_session_defaults(acp_session_id, load_new)
                             self._acp_sessions[cid] = acp_session_id
                             self._acp_session_to_cid[acp_session_id] = cid
                         finally:
@@ -10284,7 +10369,11 @@ class AgyProcessOrchestrator:
                 # Synchronize dynamic configuration options
                 clean_model = ctx.model
                 acp_current_effort: Optional[str] = None
-                if clean_model:
+                model_allowed = bool(clean_model) and (
+                    not self.discovered_models or _is_model_available(clean_model, self.discovered_models)
+                )
+                need_adopt_live = not model_allowed
+                if model_allowed:
                     try:
                         model_res = await self.acp_call("session/set_config_option", {
                             "sessionId": acp_session_id,
@@ -10293,7 +10382,30 @@ class AgyProcessOrchestrator:
                         }, timeout=10.0)
                         acp_current_effort = self._extract_acp_thought_level(model_res)
                     except Exception as e:
-                        logger.debug("Failed to set model in ACP: %s", e)
+                        logger.debug("Failed to set model '%s' in ACP: %s", clean_model, e)
+                        need_adopt_live = True
+
+                if need_adopt_live and live_acp_model:
+                    ctx.model = live_acp_model
+                    clean_model = live_acp_model
+                    if ctx.active_snapshot:
+                        ctx.active_snapshot.model = live_acp_model
+                    if not self.draft_context.model:
+                        self.draft_context.model = live_acp_model
+                    if final_cid:
+                        save_persisted_session_config(final_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
+                    await self.broadcast({
+                        "type": "config_updated",
+                        "conversation_id": final_cid or "",
+                        "config": {
+                            "conversation_id": final_cid or "",
+                            "model": ctx.model,
+                            "mode": ctx.mode,
+                            "effort": ctx.effort,
+                            "model_efforts": load_app_settings().get("model_efforts", {}),
+                            "workspace": ctx.workspace,
+                        },
+                    })
 
                 effective_effort = resolve_family_effort(
                     clean_model, ctx.effort, self.discovered_models, use_saved_defaults=False
@@ -10384,7 +10496,7 @@ class AgyProcessOrchestrator:
                         "type": "session_status",
                         "conversation_id": final_cid,
                         "state": "running",
-                        "detail": f"Thinking ({ctx.model})...",
+                        "detail": f"Thinking ({ctx.model or 'default'})...",
                     }
                 )
                 await self.broadcast(
@@ -10392,7 +10504,7 @@ class AgyProcessOrchestrator:
                         "type": "status",
                         "conversation_id": final_cid,
                         "state": "running",
-                        "detail": f"Thinking ({ctx.model})...",
+                        "detail": f"Thinking ({ctx.model or 'default'})...",
                     }
                 )
                 await self.broadcast(
@@ -10437,7 +10549,12 @@ class AgyProcessOrchestrator:
                     logger.warning("Auth expired mid-session during turn [%s]", turn_id)
                     self._pending_auth_prompt = prompt
                     self._pending_auth_attachments = attachments or []
-                    self.auth_cid = final_cid
+                    self._pending_auth_cid = final_cid or cid or None
+                    self._pending_auth_workspace = ctx.workspace
+                    self._pending_auth_model = ctx.model
+                    self._pending_auth_mode = ctx.mode
+                    self._pending_auth_effort = ctx.effort
+                    self.auth_cid = self._pending_auth_cid
                     self.auth_turn_id = turn_id
                     await self.broadcast({
                         "type": "auth_required",
@@ -10452,7 +10569,7 @@ class AgyProcessOrchestrator:
                         "status": "AUTH_REQUIRED",
                         "stop_reason": "auth_required",
                     })
-                    asyncio.create_task(self.trigger_in_app_login(turn_id=turn_id, conversation_id=final_cid))
+                    asyncio.create_task(self.trigger_in_app_login(turn_id=turn_id, conversation_id=self._pending_auth_cid))
                     return
                 usage_info = prompt_res.get("usage") or {}
                 if usage_info:
@@ -10533,7 +10650,12 @@ class AgyProcessOrchestrator:
                     logger.warning("ACP auth exception detected in turn [%s]: %s", turn_id, e)
                     self._pending_auth_prompt = prompt
                     self._pending_auth_attachments = attachments or []
-                    self.auth_cid = final_cid
+                    self._pending_auth_cid = final_cid or cid or None
+                    self._pending_auth_workspace = ctx.workspace
+                    self._pending_auth_model = ctx.model
+                    self._pending_auth_mode = ctx.mode
+                    self._pending_auth_effort = ctx.effort
+                    self.auth_cid = self._pending_auth_cid
                     self.auth_turn_id = turn_id
                     await self.broadcast({
                         "type": "auth_required",
@@ -10548,7 +10670,7 @@ class AgyProcessOrchestrator:
                         "status": "AUTH_REQUIRED",
                         "stop_reason": "auth_required",
                     })
-                    asyncio.create_task(self.trigger_in_app_login(turn_id=turn_id, conversation_id=final_cid))
+                    asyncio.create_task(self.trigger_in_app_login(turn_id=turn_id, conversation_id=self._pending_auth_cid))
                 elif ctx.interrupted:
                     await self.broadcast(
                         {
@@ -10956,9 +11078,12 @@ class AgyProcessOrchestrator:
         turn_id = self.auth_turn_id or "auth"
         pending_prompt = self._pending_auth_prompt
         pending_attachments = self._pending_auth_attachments
-        target_cid = self.auth_cid
-        self._pending_auth_prompt = None
-        self._pending_auth_attachments = []
+        target_cid = self._pending_auth_cid or self.auth_cid
+        pending_ws = self._pending_auth_workspace
+        pending_model = self._pending_auth_model
+        pending_mode = self._pending_auth_mode
+        pending_effort = self._pending_auth_effort
+        self._clear_pending_auth()
 
         target_gdir = self._auth_token_target.parent if self._auth_token_target else GEMINI_DIR
         try:
@@ -11039,6 +11164,10 @@ class AgyProcessOrchestrator:
                     pending_prompt,
                     conversation_id=target_cid,
                     attachments=pending_attachments,
+                    model=pending_model,
+                    mode=pending_mode,
+                    effort=pending_effort,
+                    workspace=pending_ws,
                 )
             )
 
@@ -11121,14 +11250,12 @@ class AgyProcessOrchestrator:
                 "type": "auth_failed",
                 "error": err_hint,
             })
-            self._pending_auth_prompt = None
-            self._pending_auth_attachments = []
+            self._clear_pending_auth()
             self._cleanup_auth()
             return False
         except asyncio.TimeoutError:
             logger.error("agy login --no-browser timed out waiting for token exchange.")
-            self._pending_auth_prompt = None
-            self._pending_auth_attachments = []
+            self._clear_pending_auth()
             await self.broadcast({
                 "type": "auth_failed",
                 "error": "Timed out exchanging authorization code with Google. Please try again.",
@@ -11137,8 +11264,7 @@ class AgyProcessOrchestrator:
             return False
         except Exception as exc:
             logger.exception("Error communicating with agy login process: %s", exc)
-            self._pending_auth_prompt = None
-            self._pending_auth_attachments = []
+            self._clear_pending_auth()
             await self.broadcast({
                 "type": "auth_failed",
                 "error": "Error communicating with the authentication process. Please try again.",
@@ -11179,19 +11305,20 @@ class AgyProcessOrchestrator:
                     logger.info("Auth already in progress; awaiting URL.")
                     return
 
+            effective_cid = conversation_id or self._pending_auth_cid or self.auth_cid
             self._cleanup_auth()
-            self.auth_cid = conversation_id
+            self.auth_cid = effective_cid
             if original_prompt:
                 self._pending_auth_prompt = original_prompt
             if original_attachments:
                 self._pending_auth_attachments = original_attachments
 
-            logger.info("Initiating native `agy login --no-browser` OAuth flow...")
+            logger.info("Initiating native `agy login --no-browser` OAuth flow (cid=%s)...", effective_cid or "none")
             try:
                 env = _clean_cli_subprocess_env({"TERM": "xterm-256color"})
                 existing_real_tok, _ = _find_active_oauth_token_file(GEMINI_DIR)
                 already_signed_in = is_oauth_token_valid()
-                self._auth_is_reauth = bool(already_signed_in and standalone and not conversation_id)
+                self._auth_is_reauth = bool(already_signed_in and standalone and not effective_cid and not self._pending_auth_prompt)
 
                 if standalone or already_signed_in or (existing_real_tok is not None):
                     TMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -11353,6 +11480,7 @@ class AgyProcessOrchestrator:
         """Logs out via `agy logout` (best-effort), wipes local & Keystore OAuth credentials, and stops ACP daemon."""
         global _last_synced_oauth_sha256, _last_oauth_hydrate_miss_ts
         async with self._auth_lock:
+            self._clear_pending_auth()
             self._cleanup_auth()
             try:
                 rc, _out, err = await _run_agy_cli(["logout"], timeout=5.0)
@@ -11389,6 +11517,7 @@ class AgyProcessOrchestrator:
                 self._acp_initialized = False
             self._acp_sessions.clear()
             self._acp_session_to_cid.clear()
+            self._acp_default_model = None
             self._acp_available_commands.clear()
             self._acp_capture_buffers.clear()
             self._acp_supports_fork = False
@@ -13328,8 +13457,10 @@ class AgyWebServer:
         return models
 
     async def refresh_models(self) -> None:
+        prev_model = self.orchestrator.config.model
         self.discovered_models = await self.discover_models()
         self.orchestrator.discovered_models = self.discovered_models
+        healed = self.orchestrator.reconcile_models_with_discovered()
         if not self.orchestrator.config.model:
             d_model, d_mode, d_effort = self.orchestrator._active_view_defaults()
             self.orchestrator.config.model = d_model
@@ -13337,7 +13468,23 @@ class AgyWebServer:
         await self.broadcast({
             "type": "models_updated",
             "models": self.discovered_models,
+            "default_model": self.orchestrator.config.model,
         })
+        if healed or self.orchestrator.config.model != prev_model:
+            active_cid = self.orchestrator.active_view_cid or ""
+            active_ctx = self.orchestrator.config
+            await self.broadcast({
+                "type": "config_updated",
+                "conversation_id": active_cid,
+                "config": {
+                    "conversation_id": active_cid,
+                    "model": active_ctx.model,
+                    "mode": active_ctx.mode,
+                    "effort": active_ctx.effort,
+                    "model_efforts": load_app_settings().get("model_efforts", {}),
+                    "workspace": active_ctx.workspace,
+                },
+            })
 
     async def get_subscription_quotas(self, force_refresh: bool = False) -> list[dict[str, Any]]:
         """Fetches structured account quotas via `agy usage --json` (zero headless `-p /usage` turns)."""
@@ -14244,6 +14391,8 @@ class AgyWebServer:
             try:
                 if not self.discovered_models:
                     self.discovered_models = await self.discover_models()
+                self.orchestrator.discovered_models = self.discovered_models
+                self.orchestrator.reconcile_models_with_discovered()
                 if not self.orchestrator.config.model:
                     d_model, d_mode, d_effort = self.orchestrator._global_defaults()
                     self.orchestrator.config.model = d_model
@@ -14431,12 +14580,12 @@ class AgyWebServer:
                                 "default_workspace": self.default_workspace,
                                 "config": {
                                     "conversation_id": None,
-                                    "model": "gemini-2.5-flash",
-                                    "mode": "agent",
-                                    "effort": "high",
+                                    "model": "",
+                                    "mode": "default",
+                                    "effort": None,
                                     "workspace": self.default_workspace,
                                     "git_branch": "main",
-                                    "models": ["gemini-2.5-pro", "gemini-2.5-flash"],
+                                    "models": [],
                                     "modes": VALID_MODES,
                                     "efforts": VALID_EFFORTS,
                                     "model_efforts": load_app_settings().get("model_efforts", {}),
@@ -14680,10 +14829,19 @@ class AgyWebServer:
             return
 
         if mtype in ("request_auth_url", "trigger_login"):
-            asyncio.create_task(self.orchestrator.trigger_in_app_login(turn_id=None, standalone=True))
+            req_cid = str(data.get("conversation_id") or "").strip() or self.orchestrator._pending_auth_cid or None
+            is_standalone = not bool(self.orchestrator._pending_auth_prompt)
+            asyncio.create_task(
+                self.orchestrator.trigger_in_app_login(
+                    turn_id=None,
+                    conversation_id=req_cid,
+                    standalone=is_standalone,
+                )
+            )
             return
 
         if mtype == "cancel_auth":
+            self.orchestrator._clear_pending_auth()
             if self.orchestrator.is_authenticating:
                 self.orchestrator._cleanup_auth()
             return
@@ -16942,7 +17100,7 @@ class AgyWebServer:
                         for m in self.discovered_models
                     )
                     md = (
-                        f"**Current Model:** `{cfg.model}` (Effort: `{cfg.effort or 'default'}`)\n\n"
+                        f"**Current Model:** `{cfg.model or 'default'}` (Effort: `{cfg.effort or 'default'}`)\n\n"
                         "| Model ID | Description | Provider | Supported Efforts |\n"
                         "| :--- | :--- | :--- | :--- |\n"
                         f"{rows}\n\n"
@@ -16950,7 +17108,7 @@ class AgyWebServer:
                     )
                 else:
                     md = (
-                        f"**Current Model:** `{cfg.model}`\n\n"
+                        f"**Current Model:** `{cfg.model or 'default'}`\n\n"
                         "*No models discovered. Sign in with Google (`/login`) to query available models from Antigravity.*"
                     )
                 await self.broadcast(
@@ -17185,7 +17343,7 @@ class AgyWebServer:
                     "",
                     f"`[{bar}]` **`{pct:.1f}%`** used (`{active_context:,}` / `{limit:,}` tokens) — **`{pct_remaining:.1f}%`** free",
                     "",
-                    f"- **Active Model:** `{cfg.model}`",
+                    f"- **Active Model:** `{cfg.model or 'default'}`",
                     f"- **Window Limit:** `{limit:,}` tokens",
                     f"- **Active Context:** `{active_context:,}` tokens (`{pct:.1f}%`)",
                     f"- **Remaining Space:** `{remaining_tokens:,}` tokens (`{pct_remaining:.1f}%`)",
@@ -17299,7 +17457,7 @@ class AgyWebServer:
                     f"### Context Window & Token Breakdown\n\n"
                     f"`[{bar}]` **`{pct:.2f}%`** (`{active_context:,}` / `{limit:,}`)\n\n"
                     f"- **Source:** {source_label}\n"
-                    f"- **Active Model:** `{cfg.model}`\n"
+                    f"- **Active Model:** `{cfg.model or 'default'}`\n"
                     f"- **Window Limit:** **`{limit:,}`** tokens\n"
                     f"- **Active Context:** **`{active_context:,}`** tokens (`{pct:.2f}%` used)\n"
                     f"- **Remaining:** `{remaining:,}` tokens (`{(100 - pct):.2f}%` free)\n"
@@ -17343,7 +17501,7 @@ class AgyWebServer:
                     f"| **Runtime** | Python `{hw['python']}` + `websockets {websockets.__version__}` |\n"
                     f"| **CLI Binary** | `{AGY_BIN}` (`{'Present' if AGY_BIN.exists() else 'Missing'}`) |\n"
                     f"| **Active Session** | `{cfg.conversation_id or 'New (Unassigned)'}` |\n"
-                    f"| **Model / Mode / Effort** | `{cfg.model}` · `{cfg.mode}` · `{cfg.effort or 'default'}` |\n"
+                    f"| **Model / Mode / Effort** | `{cfg.model or 'default'}` · `{cfg.mode}` · `{cfg.effort or 'default'}` |\n"
                     f"| **Workspace** | `{cfg.workspace}` |\n"
                     f"| **App Version** | `v{APP_VERSION}` |\n"
                     f"| **AGY CLI Version** | `v{get_agy_version()}` |\n"
@@ -17386,7 +17544,7 @@ class AgyWebServer:
                 "| `/context` | Display context window breakdown, capacity limit, and token utilization |\n"
                 "| `/compact` | Generate a structured context checkpoint to compact conversation history |\n"
                 "| `/branch [name]` | Fork current conversation into a new branch and switch to it |\n"
-                "| `/models [id]` | Inspect or switch the active model (`gemini-3.8-flash-high`, `claude-sonnet-4-6`, etc.) |\n"
+                "| `/models [id]` | Inspect or switch the active model (`gemini-4-neon-high`, `claude-sonnet-5-5`, etc.) |\n"
                 "| `/mode [mode]` | Switch execution mode (`default`, `accept-edits`, `plan`) |\n"
                 "| `/status` | Display device hardware & Antigravity CLI status |\n"
                 "| `/clear` | Start a fresh conversation session |\n"
