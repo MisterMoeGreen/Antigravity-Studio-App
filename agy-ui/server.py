@@ -699,7 +699,7 @@ def get_agy_version() -> str:
     return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
 APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "127")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "129")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
