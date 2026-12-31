@@ -4258,8 +4258,11 @@
               <svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true" focusable="false"><path fill="currentColor" d="M0 96C0 60.7 28.7 32 64 32l384 0c35.3 0 64 28.7 64 64l0 192c0 35.3-28.7 64-64 64L64 352c-35.3 0-64-28.7-64-64L0 96zm64 256l384 0c35.3 0 64 28.7 64 64l0 32c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64l0-32c0-35.3 28.7-64 64-64zM368 440a24 24 0 1 0 0-48 24 24 0 1 0 0 48zm48-24a24 24 0 1 0 48 0 24 24 0 1 0 -48 0z"/></svg>
             </div>
             <div class="settings-menu-info">
-              <div class="settings-menu-title">Storage &amp; Cleanup</div>
-              <div class="settings-menu-desc">App disk usage, build caches &amp; auto-retention</div>
+              <div class="settings-menu-title" style="display:flex;align-items:center;gap:6px;">
+                <span>Storage &amp; Cleanup</span>
+                <span id="settingsStoragePressureBadge" style="display:none;font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;background:rgba(245,158,11,0.18);color:#f59e0b;border:1px solid rgba(245,158,11,0.4);">HIGH</span>
+              </div>
+              <div class="settings-menu-desc">App disk usage, compaction &amp; auto-retention</div>
             </div>
             <svg class="settings-menu-chevron fa-icon" viewBox="0 0 320 512" aria-hidden="true" focusable="false"><path fill="currentColor" d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg>
           </div>
@@ -4662,9 +4665,18 @@
           <svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true" focusable="false"><path fill="currentColor" d="M105.1 202.6c7.7-21.8 20.2-42.3 37.8-59.8c62.5-62.5 163.8-62.5 226.3 0L386.3 160 352 160c-17.7 0-32 14.3-32 32s14.3 32 32 32l112 0c17.7 0 32-14.3 32-32l0-112c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 35.2L414.4 68C336.3-10.1 209.7-10.1 131.6 68C109.6 90 94.1 115.8 84.4 143.2c-5.8 16.4 2.9 34.4 19.3 40.2s34.4-2.9 40.2-19.3zM406.9 309.4c-7.7 21.8-20.2 42.3-37.8 59.8c-62.5 62.5-163.8 62.5-226.3 0l-17.1-17.1L160 352c17.7 0 32-14.3 32-32s-14.3-32-32-32l-112 0c-17.7 0-32 14.3-32 32l0 112c0 17.7 14.3 32 32 32s32-14.3 32-32l0-35.2L68 444C146.1 522.1 272.7 522.1 350.8 444c22-22 37.5-47.8 47.2-75.2c5.8-16.4-2.9-34.4-19.3-40.2s-34.4 2.9-40.2 19.3z"/></svg>
         </button>
       </div>
-      <div class="subview-body" style="padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));display:flex;flex-direction:column;gap:12px;">
+      <div class="subview-body" style="padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));display:flex;flex-direction:column;gap:12px;">
         <div class="settings-info-banner" id="storageTotalBanner">
           App Files Total: <span id="storageTotalSize">Calculating...</span>
+        </div>
+
+        <div id="storagePressureBanner" style="display:none;padding:12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);flex-direction:column;gap:8px;">
+          <div style="font-size:13px;font-weight:700;color:#f59e0b;">Storage Pressure Warning</div>
+          <div id="storagePressureText" style="font-size:12px;color:var(--text-primary);line-height:1.4;">Conversations, backups, brain artifacts, and uploads exceed 1.5 GB.</div>
+          <div style="display:flex;gap:8px;">
+            <button class="subview-action-btn primary" id="btnPressureCompactNow" style="flex:1;min-height:44px;touch-action:manipulation;">Compact Now</button>
+            <button class="subview-action-btn" id="btnPressureReviewOld" style="flex:1;min-height:44px;touch-action:manipulation;">Review Old Chats</button>
+          </div>
         </div>
 
         <div class="settings-card" style="padding:12px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
@@ -4678,7 +4690,7 @@
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
             <div>
               <div style="font-weight:700;font-size:14px;color:var(--text-primary);">Automatic Cleanup</div>
-              <div style="font-size:12px;color:var(--text-secondary);line-height:1.4;">Runs 15s after launch and every 6h while idle to prune stale logs, orphaned brain dirs, old Gradle/npm caches, and checkpoint idle DBs.</div>
+              <div style="font-size:12px;color:var(--text-secondary);line-height:1.4;">Runs 15s after launch and every 6h while idle to prune stale logs, orphaned brain dirs, ghost stubs, old caches, and checkpoint idle DBs.</div>
             </div>
             <label style="display:inline-flex;align-items:center;cursor:pointer;min-width:44px;min-height:44px;justify-content:center;touch-action:manipulation;">
               <input type="checkbox" id="chkAutoCleanupEnabled" checked style="width:20px;height:20px;accent-color:var(--accent-primary);" />
@@ -4700,6 +4712,97 @@
 
         <div style="font-size:12px;color:var(--text-secondary);line-height:1.45;padding:0 2px;">
           <strong>Safe</strong> preserves recent (24h+) build artifacts. <strong>Deep</strong> aggressively trims Gradle/npm caches while preserving all conversations, installed packages, and credentials.
+        </div>
+
+        <!-- Conversation Compaction & Backups (v1.10.0 Spec 02) -->
+        <div class="settings-card" style="padding:12px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:11px;font-weight:700;color:var(--text-tertiary);letter-spacing:0.5px;">CONVERSATION COMPACTION</div>
+          <div style="font-size:12px;color:var(--text-secondary);line-height:1.4;">Shrinks idle conversation DBs without losing history. Pre-compact backups stay in <code>conversations_precompact/</code> for up to 7 days.</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button class="subview-action-btn" id="btnPreviewCompact" style="flex:1;min-width:110px;min-height:44px;touch-action:manipulation;">Preview Compact</button>
+            <button class="subview-action-btn primary" id="btnRunCompact" style="flex:1;min-width:110px;min-height:44px;touch-action:manipulation;">Compact DBs</button>
+          </div>
+          <button class="subview-action-btn" id="btnDeleteAllCompactBackups" style="min-height:44px;touch-action:manipulation;">Delete Compaction Backups</button>
+          <div id="compactPreviewBox" style="display:none;font-size:12px;color:var(--text-secondary);padding:8px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-subtle);flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;"></div>
+          <div id="precompactBackupsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+        <!-- Conversation Retention Policy (v1.10.0 Spec 02) -->
+        <div class="settings-card" style="padding:12px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:10px;display:flex;flex-direction:column;gap:10px;">
+          <div style="font-size:11px;font-weight:700;color:var(--text-tertiary);letter-spacing:0.5px;">CONVERSATION RETENTION</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <div>
+              <div style="font-weight:600;font-size:13px;color:var(--text-primary);">Auto-Compact Idle DBs</div>
+              <div style="font-size:11.5px;color:var(--text-secondary);">Compacts idle DBs and expires backups older than 7 days.</div>
+            </div>
+            <label style="display:inline-flex;align-items:center;cursor:pointer;min-width:44px;min-height:44px;justify-content:center;touch-action:manipulation;">
+              <input type="checkbox" id="chkAutoCompactEnabled" checked style="width:20px;height:20px;accent-color:var(--accent-primary);" />
+            </label>
+          </div>
+          <div style="display:flex;gap:8px;align-items:flex-end;">
+            <label style="flex:1;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary);">
+              <span>Auto-Clean Old Chats</span>
+              <select id="selAutoCleanDays" style="min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-primary);color:var(--text-primary);font-size:13px;touch-action:manipulation;">
+                <option value="0">Off (Recommended)</option>
+                <option value="30">Older than 30d</option>
+                <option value="60">Older than 60d</option>
+                <option value="90">Older than 90d</option>
+              </select>
+            </label>
+            <label style="width:120px;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary);">
+              <span>Keep Recent</span>
+              <input type="number" id="inputKeepRecent" min="5" max="500" value="50" style="min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-primary);color:var(--text-primary);font-size:13px;touch-action:manipulation;" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Manual Guarded Conversation Clean (v1.10.0 Spec 02) -->
+        <div class="settings-card" id="storageCleanCard" style="padding:12px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:10px;display:flex;flex-direction:column;gap:10px;">
+          <div style="font-size:11px;font-weight:700;color:var(--text-tertiary);letter-spacing:0.5px;">CLEAN OLD CONVERSATIONS</div>
+          <div style="font-size:12px;color:var(--text-secondary);line-height:1.4;">Always previews candidates first and excludes active, pinned, starred, and recently modified (&lt;10m) chats.</div>
+          <div style="display:flex;gap:8px;align-items:flex-end;">
+            <label style="flex:1;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary);">
+              <span>Older Than</span>
+              <select id="selCleanAge" style="min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-primary);color:var(--text-primary);font-size:13px;touch-action:manipulation;">
+                <option value="1d">1 day</option>
+                <option value="7d">7 days</option>
+                <option value="14d">14 days</option>
+                <option value="30d" selected>30 days</option>
+                <option value="60d">60 days</option>
+                <option value="90d">90 days</option>
+              </select>
+            </label>
+            <label style="width:120px;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary);">
+              <span>Keep Recent</span>
+              <input type="number" id="inputCleanKeepRecent" min="0" max="500" value="20" style="min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-primary);color:var(--text-primary);font-size:13px;touch-action:manipulation;" />
+            </label>
+          </div>
+          <div id="cleanEngine167Filters" style="display:none;flex-direction:column;gap:8px;padding-top:4px;border-top:1px solid var(--border-subtle);">
+            <label style="display:flex;align-items:center;gap:8px;min-height:44px;font-size:12.5px;color:var(--text-primary);touch-action:manipulation;">
+              <input type="checkbox" id="chkCleanHiddenOnly" style="width:18px;height:18px;accent-color:var(--accent-primary);" />
+              <span>Hidden workers only (<code>--hidden</code>)</span>
+            </label>
+            <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary);">
+              <span>Agent filter (optional, e.g. <code>research</code>)</span>
+              <input type="text" id="inputCleanAgentFilter" placeholder="All agents" style="min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-primary);color:var(--text-primary);font-size:13px;touch-action:manipulation;" />
+            </label>
+          </div>
+          <button class="subview-action-btn" id="btnPreviewClean" style="min-height:44px;touch-action:manipulation;">Preview Clean</button>
+          <div id="cleanPreviewBox" style="display:none;flex-direction:column;gap:8px;">
+            <div id="cleanPreviewSummary" style="font-size:12px;color:var(--text-primary);font-weight:600;"></div>
+            <div id="cleanExcludedNote" style="font-size:11.5px;color:var(--text-secondary);"></div>
+            <div id="cleanCandidateList" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;padding:6px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-subtle);"></div>
+            <button class="subview-action-btn" id="btnExecuteClean" disabled style="min-height:44px;background:rgba(239,68,68,0.14);border-color:rgba(239,68,68,0.45);color:#ef4444;font-weight:700;touch-action:manipulation;">Delete 0 Conversations</button>
+          </div>
+        </div>
+
+        <!-- Largest Conversations Disk Inventory (v1.10.0 Spec 02) -->
+        <div class="settings-card" style="padding:12px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="font-size:11px;font-weight:700;color:var(--text-tertiary);letter-spacing:0.5px;">CONVERSATION DISK INVENTORY</div>
+            <button class="subview-action-btn" id="btnLoadDiskInventory" style="min-height:44px;padding:0 12px;font-size:12px;touch-action:manipulation;">Load Inventory</button>
+          </div>
+          <div id="diskInventoryList" style="display:none;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;font-size:12px;"></div>
         </div>
       </div>
     </div>
@@ -7794,6 +7897,36 @@
           case 'storage_cleanup_result':
             if (typeof handleStorageCleanupResult === 'function') {
               handleStorageCleanupResult(msg);
+            }
+            break;
+
+          case 'conversations_disk_inventory_result':
+            if (typeof renderConversationsDiskInventory === 'function') {
+              renderConversationsDiskInventory(msg);
+            }
+            break;
+
+          case 'conversations_compact_preview':
+            if (typeof renderCompactPreview === 'function') {
+              renderCompactPreview(msg);
+            }
+            break;
+
+          case 'conversations_compact_result':
+            if (typeof handleCompactResult === 'function') {
+              handleCompactResult(msg);
+            }
+            break;
+
+          case 'conversations_clean_preview':
+            if (typeof renderCleanPreview === 'function') {
+              renderCleanPreview(msg);
+            }
+            break;
+
+          case 'conversations_clean_result':
+            if (typeof handleCleanResult === 'function') {
+              handleCleanResult(msg);
             }
             break;
 
@@ -11949,18 +12082,46 @@
         if (storageBreakdownList && data.categories) {
           const cats = data.categories;
           const rows = [
+            ['Conversations DBs', cats.conversations_db_mb],
+            ['Pre-Compact Backups', cats.conversations_precompact_mb],
+            ['Brain & Artifacts', cats.brain_mb],
+            ['Uploads', cats.uploads_mb],
+            ['Logs & MCP Binaries', cats.logs_mcp_mb],
             ['Container Packages', cats.container_packages_mb],
             ['Build & Tool Caches (Gradle / npm)', cats.build_caches_mb],
-            ['Conversations, Brain & Logs', cats.conversations_brain_mb],
             ['CLI Runtime & Android SDK', cats.runtime_sdk_mb],
             ['Other App Data', cats.other_mb],
-          ];
+          ].filter(([, mb]) => mb !== undefined && mb !== null);
           storageBreakdownList.innerHTML = rows.map(([label, mb]) => `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <span style="color:var(--text-secondary);">${escapeHtml(label)}</span>
               <span style="font-family:var(--font-mono);font-weight:600;color:var(--text-primary);">${formatStorageMb(mb)}</span>
             </div>
           `).join('');
+        }
+        const pressureBanner = document.getElementById('storagePressureBanner');
+        const pressureBadge = document.getElementById('settingsStoragePressureBadge');
+        const pressureText = document.getElementById('storagePressureText');
+        const isPressure = !!data.pressure_warning;
+        if (pressureBanner) pressureBanner.style.display = isPressure ? 'flex' : 'none';
+        if (pressureBadge) pressureBadge.style.display = isPressure ? 'inline-flex' : 'none';
+        if (pressureText && isPressure) {
+          pressureText.textContent = `Conversation data (${formatStorageMb(data.conversation_storage_total_mb)}) exceeds ${formatStorageMb(data.pressure_threshold_mb || 1536)}. Compact idle DBs or review old chats.`;
+        }
+        if (data.retention) {
+          const chkCmp = document.getElementById('chkAutoCompactEnabled');
+          const selDays = document.getElementById('selAutoCleanDays');
+          const inpKeep = document.getElementById('inputKeepRecent');
+          if (chkCmp && typeof data.retention.auto_compact === 'boolean') chkCmp.checked = data.retention.auto_compact;
+          if (selDays && data.retention.auto_clean_days !== undefined) selDays.value = String(data.retention.auto_clean_days);
+          if (inpKeep && data.retention.keep_recent !== undefined) inpKeep.value = String(data.retention.keep_recent);
+        }
+        const filterBox = document.getElementById('cleanEngine167Filters');
+        if (filterBox) {
+          filterBox.style.display = data.engine_supports_clean_filters ? 'flex' : 'none';
+        }
+        if (typeof renderPrecompactBackups === 'function') {
+          renderPrecompactBackups(data.precompact_backups || []);
         }
         if (storageLastCleanupInfo) {
           const lastAt = Number(data.last_run_at) || 0;
@@ -12027,6 +12188,249 @@
         btnRunDeepCleanup.addEventListener('click', () => {
           setStorageCleanupBusy(true, 'deep');
           sendWs({ type: 'run_storage_cleanup', mode: 'deep' });
+        });
+      }
+
+      // v1.10.0 Spec 02: Compaction, Retention, Guarded Clean & Disk Inventory
+      let vettedCleanCandidateIds = [];
+      const btnPreviewCompact = document.getElementById('btnPreviewCompact');
+      const btnRunCompact = document.getElementById('btnRunCompact');
+      const btnDeleteAllCompactBackups = document.getElementById('btnDeleteAllCompactBackups');
+      const btnPressureCompactNow = document.getElementById('btnPressureCompactNow');
+      const btnPressureReviewOld = document.getElementById('btnPressureReviewOld');
+      const compactPreviewBox = document.getElementById('compactPreviewBox');
+      const precompactBackupsList = document.getElementById('precompactBackupsList');
+      const chkAutoCompactEnabled = document.getElementById('chkAutoCompactEnabled');
+      const selAutoCleanDays = document.getElementById('selAutoCleanDays');
+      const inputKeepRecent = document.getElementById('inputKeepRecent');
+      const btnPreviewClean = document.getElementById('btnPreviewClean');
+      const btnExecuteClean = document.getElementById('btnExecuteClean');
+      const cleanPreviewBox = document.getElementById('cleanPreviewBox');
+      const cleanPreviewSummary = document.getElementById('cleanPreviewSummary');
+      const cleanExcludedNote = document.getElementById('cleanExcludedNote');
+      const cleanCandidateList = document.getElementById('cleanCandidateList');
+      const btnLoadDiskInventory = document.getElementById('btnLoadDiskInventory');
+      const diskInventoryList = document.getElementById('diskInventoryList');
+
+      function renderPrecompactBackups(backups) {
+        if (!precompactBackupsList) return;
+        if (!Array.isArray(backups) || backups.length === 0) {
+          precompactBackupsList.innerHTML = '';
+          if (btnDeleteAllCompactBackups) btnDeleteAllCompactBackups.disabled = true;
+          return;
+        }
+        if (btnDeleteAllCompactBackups) btnDeleteAllCompactBackups.disabled = false;
+        precompactBackupsList.innerHTML = `<div style="font-size:11px;font-weight:700;color:var(--text-tertiary);margin-top:4px;">PRE-COMPACT BACKUPS (${backups.length})</div>` +
+          backups.map(b => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-subtle);">
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:12.5px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(b.title || b.conversation_id)}</div>
+                <div style="font-size:11px;color:var(--text-secondary);font-family:var(--font-mono);">${formatStorageMb(b.size_mb)}</div>
+              </div>
+              <button class="subview-action-btn btn-restore-compact" data-cid="${escapeHtml(b.conversation_id)}" style="min-height:44px;padding:0 12px;font-size:12px;touch-action:manipulation;">Restore</button>
+            </div>
+          `).join('');
+        precompactBackupsList.querySelectorAll('.btn-restore-compact').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const cid = btn.getAttribute('data-cid');
+            if (cid) {
+              btn.disabled = true;
+              sendWs({ type: 'undo_conversation_compact', conversation_id: cid });
+            }
+          });
+        });
+      }
+
+      function renderCompactPreview(msg) {
+        if (btnPreviewCompact) { btnPreviewCompact.disabled = false; btnPreviewCompact.textContent = 'Preview Compact'; }
+        if (!compactPreviewBox) return;
+        compactPreviewBox.style.display = 'flex';
+        if (!msg || !msg.success) {
+          compactPreviewBox.innerHTML = `<div style="color:#ef4444;">${escapeHtml((msg && msg.message) || 'Preview failed')}</div>`;
+          return;
+        }
+        const items = msg.items || [];
+        let html = `<div style="font-weight:600;color:var(--text-primary);">${escapeHtml(msg.summary || '')}</div>`;
+        if (msg.skipped_note) html += `<div>${escapeHtml(msg.skipped_note)}</div>`;
+        if (items.length > 0) {
+          html += items.slice(0, 20).map(it => `
+            <div style="display:flex;justify-content:space-between;gap:8px;font-size:11.5px;">
+              <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;">${escapeHtml(it.title)}</span>
+              <span style="font-family:var(--font-mono);color:var(--text-primary);">${escapeHtml(it.size_label)}</span>
+            </div>
+          `).join('');
+          if (items.length > 20) html += `<div>…and ${items.length - 20} more</div>`;
+        }
+        compactPreviewBox.innerHTML = html;
+      }
+
+      function handleCompactResult(msg) {
+        if (btnRunCompact) { btnRunCompact.disabled = false; btnRunCompact.textContent = 'Compact DBs'; }
+        if (btnDeleteAllCompactBackups) btnDeleteAllCompactBackups.textContent = 'Delete Compaction Backups';
+        if (msg && msg.success) {
+          showToast(msg.message || 'Compaction action complete');
+          if (msg.action === 'compact' && compactPreviewBox) compactPreviewBox.style.display = 'none';
+        } else {
+          showToast((msg && msg.message) || 'Compaction action failed', 'error');
+        }
+      }
+
+      function renderCleanPreview(msg) {
+        if (btnPreviewClean) { btnPreviewClean.disabled = false; btnPreviewClean.textContent = 'Preview Clean'; }
+        if (!cleanPreviewBox) return;
+        cleanPreviewBox.style.display = 'flex';
+        vettedCleanCandidateIds = [];
+        if (!msg || !msg.success) {
+          if (cleanPreviewSummary) cleanPreviewSummary.textContent = (msg && msg.message) || 'Preview failed';
+          if (cleanExcludedNote) cleanExcludedNote.textContent = '';
+          if (cleanCandidateList) cleanCandidateList.innerHTML = '';
+          if (btnExecuteClean) { btnExecuteClean.disabled = true; btnExecuteClean.textContent = 'Delete 0 Conversations'; }
+          return;
+        }
+        const candidates = msg.candidates || [];
+        const excluded = msg.excluded || [];
+        vettedCleanCandidateIds = candidates.map(c => c.conversation_id);
+        if (cleanPreviewSummary) {
+          cleanPreviewSummary.textContent = `${candidates.length} conversation(s) eligible (${formatStorageMb(msg.total_mb)})`;
+        }
+        if (cleanExcludedNote) {
+          cleanExcludedNote.textContent = excluded.length > 0
+            ? `${excluded.length} protected (active / pinned / starred / <10m recent) excluded automatically.`
+            : 'No protected conversations matched this filter.';
+        }
+        if (cleanCandidateList) {
+          cleanCandidateList.innerHTML = candidates.length === 0
+            ? '<div style="font-size:12px;color:var(--text-secondary);">Nothing to clean for this filter.</div>'
+            : candidates.map(c => `
+                <div style="display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:2px 0;">
+                  <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;color:var(--text-primary);">${escapeHtml(c.title)}</span>
+                  <span style="font-family:var(--font-mono);color:var(--text-secondary);">${escapeHtml(c.size_label)}</span>
+                </div>
+              `).join('');
+        }
+        if (btnExecuteClean) {
+          btnExecuteClean.disabled = vettedCleanCandidateIds.length === 0;
+          btnExecuteClean.textContent = `Delete ${vettedCleanCandidateIds.length} Conversation${vettedCleanCandidateIds.length === 1 ? '' : 's'}`;
+        }
+      }
+
+      function handleCleanResult(msg) {
+        vettedCleanCandidateIds = [];
+        if (btnExecuteClean) { btnExecuteClean.disabled = true; btnExecuteClean.textContent = 'Delete 0 Conversations'; }
+        if (msg && msg.success) {
+          showToast(msg.message || `Deleted ${msg.deleted_count || 0} conversation(s)`);
+          if (cleanPreviewBox) cleanPreviewBox.style.display = 'none';
+        } else {
+          showToast((msg && msg.message) || 'Clean failed', 'error');
+        }
+      }
+
+      function renderConversationsDiskInventory(msg) {
+        if (btnLoadDiskInventory) { btnLoadDiskInventory.disabled = false; btnLoadDiskInventory.textContent = 'Refresh'; }
+        if (!diskInventoryList) return;
+        diskInventoryList.style.display = 'flex';
+        if (!msg || !msg.success) {
+          diskInventoryList.innerHTML = `<div style="color:#ef4444;">${escapeHtml((msg && msg.message) || 'Failed to load inventory')}</div>`;
+          return;
+        }
+        const items = msg.items || [];
+        const hdr = `<div style="color:var(--text-secondary);padding-bottom:4px;border-bottom:1px solid var(--border-subtle);">${msg.total_count || items.length} conversation(s)${msg.total_label ? ` · ${escapeHtml(msg.total_label)}` : ''}</div>`;
+        diskInventoryList.innerHTML = hdr + items.slice(0, 50).map(it => {
+          const badge = it.protected_reason ? `<span style="font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(59,130,246,0.16);color:#60a5fa;margin-left:6px;">${escapeHtml(it.protected_reason)}</span>` : '';
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--border-subtle);">
+              <div style="min-width:0;flex:1;">
+                <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text-primary);">${escapeHtml(it.title)}${badge}</div>
+                <div style="font-size:11px;color:var(--text-secondary);">${escapeHtml(it.modified)} · DB ${formatStorageMb(it.db_size_mb)}</div>
+              </div>
+              <span style="font-family:var(--font-mono);font-weight:600;color:var(--text-primary);">${escapeHtml(it.size_label)}</span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function saveRetentionPolicy() {
+        const payload = {
+          type: 'set_storage_retention',
+          auto_compact: chkAutoCompactEnabled ? !!chkAutoCompactEnabled.checked : true,
+          auto_clean_days: selAutoCleanDays ? parseInt(selAutoCleanDays.value, 10) || 0 : 0,
+          keep_recent: inputKeepRecent ? Math.max(5, Math.min(500, parseInt(inputKeepRecent.value, 10) || 50)) : 50,
+        };
+        sendWs(payload);
+        showToast('Retention policy saved');
+      }
+
+      if (btnPreviewCompact) {
+        btnPreviewCompact.addEventListener('click', () => {
+          btnPreviewCompact.disabled = true;
+          btnPreviewCompact.textContent = 'Scanning...';
+          sendWs({ type: 'preview_conversations_compact' });
+        });
+      }
+      if (btnRunCompact) {
+        btnRunCompact.addEventListener('click', () => {
+          btnRunCompact.disabled = true;
+          btnRunCompact.textContent = 'Compacting...';
+          sendWs({ type: 'run_conversations_compact' });
+        });
+      }
+      if (btnPressureCompactNow) {
+        btnPressureCompactNow.addEventListener('click', () => {
+          if (btnRunCompact) { btnRunCompact.disabled = true; btnRunCompact.textContent = 'Compacting...'; }
+          sendWs({ type: 'run_conversations_compact' });
+        });
+      }
+      if (btnPressureReviewOld) {
+        btnPressureReviewOld.addEventListener('click', () => {
+          const card = document.getElementById('storageCleanCard');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          if (btnPreviewClean) btnPreviewClean.click();
+        });
+      }
+      if (btnDeleteAllCompactBackups) {
+        btnDeleteAllCompactBackups.addEventListener('click', () => {
+          if (window.confirm('Delete all pre-compact backups? Original un-compacted DB backups cannot be restored after deletion.')) {
+            btnDeleteAllCompactBackups.disabled = true;
+            btnDeleteAllCompactBackups.textContent = 'Deleting...';
+            sendWs({ type: 'delete_compact_backups' });
+          }
+        });
+      }
+      if (chkAutoCompactEnabled) chkAutoCompactEnabled.addEventListener('change', saveRetentionPolicy);
+      if (selAutoCleanDays) selAutoCleanDays.addEventListener('change', saveRetentionPolicy);
+      if (inputKeepRecent) inputKeepRecent.addEventListener('change', saveRetentionPolicy);
+      if (btnPreviewClean) {
+        btnPreviewClean.addEventListener('click', () => {
+          btnPreviewClean.disabled = true;
+          btnPreviewClean.textContent = 'Scanning...';
+          const selAge = document.getElementById('selCleanAge');
+          const inpKeep = document.getElementById('inputCleanKeepRecent');
+          const chkHid = document.getElementById('chkCleanHiddenOnly');
+          const inpAgent = document.getElementById('inputCleanAgentFilter');
+          sendWs({
+            type: 'preview_conversations_clean',
+            older_than: selAge ? selAge.value : '30d',
+            keep_recent: inpKeep ? (parseInt(inpKeep.value, 10) || 0) : 20,
+            hidden_only: chkHid ? !!chkHid.checked : false,
+            agent_filter: inpAgent ? inpAgent.value.trim() : '',
+          });
+        });
+      }
+      if (btnExecuteClean) {
+        btnExecuteClean.addEventListener('click', () => {
+          if (!vettedCleanCandidateIds.length) return;
+          if (window.confirm(`Permanently delete ${vettedCleanCandidateIds.length} vetted conversation(s)? Protected chats are excluded.`)) {
+            btnExecuteClean.disabled = true;
+            btnExecuteClean.textContent = 'Deleting...';
+            sendWs({ type: 'execute_conversations_clean', conversation_ids: vettedCleanCandidateIds.slice() });
+          }
+        });
+      }
+      if (btnLoadDiskInventory) {
+        btnLoadDiskInventory.addEventListener('click', () => {
+          btnLoadDiskInventory.disabled = true;
+          btnLoadDiskInventory.textContent = 'Loading...';
+          sendWs({ type: 'get_conversations_disk_inventory' });
         });
       }
 

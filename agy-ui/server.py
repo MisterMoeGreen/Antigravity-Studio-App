@@ -196,6 +196,44 @@ def _clean_glibc_env(extra: Optional[dict[str, str]] = None) -> dict[str, str]:
     return env
 
 
+def _clean_cli_subprocess_env(extra: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """Return sanitized env for short-lived `agy` CLI utility commands (no LD_PRELOAD or server tokens)."""
+    env = _clean_glibc_env()
+    for secret_key in ("AGY_AUTH_TOKEN", "AGY_MASTER_KEY", "AGY_VAULT_PORT"):
+        env.pop(secret_key, None)
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _format_quota_reset(reset_time: str) -> str:
+    """Format an ISO-8601 UTC quota reset timestamp into a concise countdown + UTC label."""
+    rt = (reset_time or "").strip()
+    if not rt:
+        return "Full / N/A"
+    try:
+        from datetime import datetime, timezone
+        norm = rt[:-1] + "+00:00" if rt.endswith("Z") else rt
+        dt = datetime.fromisoformat(norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        now_dt = datetime.now(timezone.utc)
+        delta_sec = int((dt - now_dt).total_seconds())
+        utc_str = dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        if delta_sec <= 0:
+            return f"soon ({utc_str})"
+        days, rem = divmod(delta_sec, 86400)
+        hours, rem = divmod(rem, 3600)
+        mins = max(1, rem // 60)
+        if days > 0:
+            return f"in {days}d {hours}h ({utc_str})"
+        if hours > 0:
+            return f"in {hours}h {mins}m ({utc_str})"
+        return f"in {mins}m ({utc_str})"
+    except Exception:
+        return rt.replace("T", " ").replace("Z", " UTC")
+
+
 _last_oauth_hydrate_miss_ts: float = 0.0
 OAUTH_VAULT_KEY = "__AGY_GOOGLE_OAUTH__"
 _last_synced_oauth_sha256: Optional[str] = None
@@ -280,6 +318,57 @@ def get_google_account_info() -> dict[str, Any]:
     except Exception:
         pass
     return {"authenticated": True, "email": email, "auth_method": auth_method}
+
+
+def has_non_oauth_auth() -> bool:
+    """Returns True when GEMINI_API_KEY or AGY_ADC_AUTH is explicitly configured."""
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        return True
+    if os.environ.get("AGY_ADC_AUTH", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    try:
+        active_keys = get_active_api_keys()
+        if str(active_keys.get("GEMINI_API_KEY") or "").strip():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def is_any_auth_configured() -> bool:
+    """Fast hot-path check allowing turns via Google OAuth, GEMINI_API_KEY, or AGY_ADC_AUTH."""
+    return is_oauth_token_valid() or has_non_oauth_auth()
+
+
+async def refresh_google_account_status() -> dict[str, Any]:
+    """Queries `agy login --status` (5s timeout) and merges with local OAuth metadata."""
+    info = get_google_account_info()
+    api_key_auth = has_non_oauth_auth()
+    info["api_key_auth"] = api_key_auth
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            os.environ.get("AGY_BIN", str(AGY_BIN)),
+            "login",
+            "--status",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=_clean_cli_subprocess_env(),
+        )
+        stdout, _stderr = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        out_str = (stdout or b"").decode("utf-8", "ignore").strip()
+        if proc.returncode == 0:
+            info["authenticated"] = True
+            if not info.get("email") and out_str:
+                m = re.search(r"Signed in as\s+([^\s(]+)", out_str)
+                if m:
+                    info["email"] = m.group(1).strip()
+        elif proc.returncode == 1:
+            info["authenticated"] = False
+            info["email"] = None
+    except Exception as exc:
+        logger.debug("agy login --status fallback to local metadata: %s", exc)
+    return info
 
 
 def wipe_file_zero_fill(path: Path) -> bool:
@@ -699,7 +788,7 @@ def get_agy_version() -> str:
     return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
 APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "129")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "130")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
@@ -4270,6 +4359,16 @@ AUTO_CLEANUP_GRADLE_BUDGET_BYTES = 250 * 1024 * 1024
 DEEP_CLEANUP_GRADLE_BUDGET_BYTES = 50 * 1024 * 1024
 AUTO_CLEANUP_NPM_BUDGET_BYTES = 80 * 1024 * 1024
 DEEP_CLEANUP_NPM_BUDGET_BYTES = 10 * 1024 * 1024
+CONVERSATIONS_PRECOMPACT_DIR = GEMINI_DIR / "conversations_precompact"
+STORAGE_PRESSURE_THRESHOLD_MB = 1536.0
+PRECOMPACT_BACKUP_MAX_AGE_DAYS = 7
+UUID_STRICT_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+CLEAN_AGE_RE = re.compile(r"^[1-9]\d*[mhdw]$")
+CLEAN_SIZE_RE = re.compile(r"^\d+(?:\.\d+)?(?:KB|MB|GB)$", re.IGNORECASE)
+CLEAN_AGENT_RE = re.compile(r"^[a-zA-Z0-9._,-]+$")
+_SIZE_UNIT_MULT = {"B": 1, "KB": 1024, "MB": 1024 * 1024, "GB": 1024 * 1024 * 1024}
 
 
 def load_storage_cleanup_state() -> dict[str, Any]:
@@ -4299,6 +4398,553 @@ def save_storage_cleanup_state(state: dict[str, Any]) -> None:
         atomic_write_secure(str(CLEANUP_STATE_FILE), json.dumps(state, indent=2), mode=0o600)
     except Exception as exc:
         logger.warning("Could not save cleanup state: %s", exc)
+
+
+def load_storage_retention_config() -> dict[str, Any]:
+    """Load persisted conversation retention policy from app_settings.json."""
+    raw = load_app_settings().get("storage_retention")
+    cfg = raw if isinstance(raw, dict) else {}
+    auto_clean_days = int(cfg.get("auto_clean_days", 0) or 0)
+    if auto_clean_days not in (0, 30, 60, 90):
+        auto_clean_days = 0
+    try:
+        keep_recent = int(cfg.get("keep_recent", 50))
+    except (TypeError, ValueError):
+        keep_recent = 50
+    keep_recent = max(5, min(500, keep_recent))
+    return {
+        "auto_compact": bool(cfg.get("auto_compact", True)),
+        "auto_clean_days": auto_clean_days,
+        "keep_recent": keep_recent,
+    }
+
+
+def save_storage_retention_config(patch: dict[str, Any]) -> dict[str, Any]:
+    """Atomically update conversation retention settings under APP_SETTINGS_LOCK."""
+    result: dict[str, Any] = {}
+
+    def _mut(cur: dict[str, Any]) -> None:
+        nonlocal result
+        existing = cur.get("storage_retention") if isinstance(cur.get("storage_retention"), dict) else {}
+        auto_compact = bool(patch["auto_compact"]) if "auto_compact" in patch else bool(existing.get("auto_compact", True))
+        raw_days = patch["auto_clean_days"] if "auto_clean_days" in patch else existing.get("auto_clean_days", 0)
+        try:
+            auto_clean_days = int(raw_days or 0)
+        except (TypeError, ValueError):
+            auto_clean_days = 0
+        if auto_clean_days not in (0, 30, 60, 90):
+            auto_clean_days = 0
+        raw_keep = patch["keep_recent"] if "keep_recent" in patch else existing.get("keep_recent", 50)
+        try:
+            keep_recent = int(raw_keep)
+        except (TypeError, ValueError):
+            keep_recent = 50
+        keep_recent = max(5, min(500, keep_recent))
+        result = {
+            "auto_compact": auto_compact,
+            "auto_clean_days": auto_clean_days,
+            "keep_recent": keep_recent,
+        }
+        cur["storage_retention"] = result
+
+    update_app_settings(_mut)
+    return result
+
+
+def _parse_human_size_to_mb(size_str: str) -> float:
+    m = re.match(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(B|KB|MB|GB)\s*$", size_str or "", re.IGNORECASE)
+    if not m:
+        return 0.0
+    val = float(m.group(1))
+    unit = m.group(2).upper()
+    return round((val * _SIZE_UNIT_MULT.get(unit, 1)) / (1024 * 1024), 2)
+
+
+def _conversation_recent_mtime(cid: str) -> float:
+    mtimes: list[float] = []
+    for p in (CONVERSATIONS_DIR / f"{cid}.db", BRAIN_DIR / cid):
+        try:
+            if p.exists():
+                mtimes.append(p.stat().st_mtime)
+        except OSError:
+            pass
+    return max(mtimes) if mtimes else 0.0
+
+
+def _conversation_protection_reason(
+    cid: str,
+    active_cids: Optional[set[str]] = None,
+    app_settings: Optional[dict[str, Any]] = None,
+    now_ts: Optional[float] = None,
+    min_age_sec: float = 600.0,
+) -> Optional[str]:
+    if active_cids and cid in active_cids:
+        return "active"
+    cfg = app_settings if isinstance(app_settings, dict) else load_app_settings()
+    org = cfg.get("conversation_org")
+    if isinstance(org, dict):
+        if cid in (org.get("pinned") or []):
+            return "pinned"
+        if cid in (org.get("starred") or []):
+            return "starred"
+    now = now_ts if now_ts is not None else time.time()
+    recent = _conversation_recent_mtime(cid)
+    if recent > 0 and (now - recent) < min_age_sec:
+        return "recent"
+    return None
+
+
+def _lookup_summary_titles(cids: list[str]) -> dict[str, str]:
+    titles: dict[str, str] = {}
+    if not cids or not SUMMARIES_DB.exists():
+        return titles
+    conn: Optional[sqlite3.Connection] = None
+    try:
+        conn = sqlite3.connect(f"file:{SUMMARIES_DB}?mode=ro", uri=True, timeout=2.0)
+        for i in range(0, len(cids), 100):
+            chunk = cids[i : i + 100]
+            ph = ",".join("?" for _ in chunk)
+            for row in conn.execute(
+                f"SELECT conversation_id, title FROM conversation_summaries WHERE conversation_id IN ({ph})",
+                tuple(chunk),
+            ).fetchall():
+                if row[0] and row[1]:
+                    titles[str(row[0])] = str(row[1])
+    except Exception:
+        pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return titles
+
+
+def _list_precompact_backups_sync() -> list[dict[str, Any]]:
+    if not CONVERSATIONS_PRECOMPACT_DIR.is_dir():
+        return []
+    by_cid: dict[str, dict[str, Any]] = {}
+    try:
+        for entry in CONVERSATIONS_PRECOMPACT_DIR.iterdir():
+            name = entry.name
+            m_uuid = re.match(r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", name)
+            cid = m_uuid.group(1) if m_uuid else entry.stem
+            if not UUID_STRICT_RE.match(cid):
+                continue
+            try:
+                st = entry.lstat()
+                b_bytes = _dir_size_bytes(entry)
+                mtime = float(st.st_mtime)
+            except OSError:
+                continue
+            prev = by_cid.get(cid)
+            if prev:
+                prev["size_bytes"] += b_bytes
+                prev["mtime"] = max(prev["mtime"], mtime)
+            else:
+                by_cid[cid] = {"conversation_id": cid, "size_bytes": b_bytes, "mtime": mtime}
+    except OSError:
+        return []
+    titles = _lookup_summary_titles(list(by_cid.keys()))
+    items: list[dict[str, Any]] = []
+    for cid, info in by_cid.items():
+        items.append({
+            "conversation_id": cid,
+            "title": titles.get(cid) or f"Session {cid[:8]}",
+            "size_mb": round(info["size_bytes"] / (1024 * 1024), 2),
+            "mtime": int(info["mtime"]),
+        })
+    items.sort(key=lambda x: x["mtime"], reverse=True)
+    return items
+
+
+async def _run_agy_cli(args: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
+    proc = await asyncio.create_subprocess_exec(
+        os.environ.get("AGY_BIN", str(AGY_BIN)),
+        *args,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=_clean_cli_subprocess_env(),
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
+        except Exception:
+            pass
+        raise RuntimeError(f"CLI command timed out after {int(timeout)}s")
+    return (
+        int(proc.returncode or 0),
+        (stdout or b"").decode("utf-8", "replace"),
+        (stderr or b"").decode("utf-8", "replace"),
+    )
+
+
+def _parse_conversations_list_stdout(stdout: str, active_cids: Optional[set[str]] = None) -> tuple[int, str, list[dict[str, Any]]]:
+    total_count = 0
+    total_label = ""
+    items: list[dict[str, Any]] = []
+    app_settings = load_app_settings()
+    now_ts = time.time()
+    row_re = re.compile(
+        r"^\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+"
+        r"([0-9]+(?:\.[0-9]+)?\s*(?:B|KB|MB|GB))\s+"
+        r"(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+"
+        r"(\S+)\s*(.*)$"
+    )
+    for line in (stdout or "").splitlines():
+        m_hdr = re.search(r"Saved conversations:\s*(\d+)\s*\(total\s*([^)]+)\)", line)
+        if m_hdr:
+            total_count = int(m_hdr.group(1))
+            total_label = m_hdr.group(2).strip()
+            continue
+        m_row = row_re.match(line)
+        if m_row:
+            cid, size_str, mod_str, status_str, title_str = m_row.groups()
+            db_path = CONVERSATIONS_DIR / f"{cid}.db"
+            try:
+                db_bytes = db_path.stat().st_size if db_path.is_file() else 0
+            except OSError:
+                db_bytes = 0
+            prot = _conversation_protection_reason(cid, active_cids, app_settings, now_ts)
+            items.append({
+                "conversation_id": cid,
+                "size_label": size_str.strip(),
+                "size_mb": _parse_human_size_to_mb(size_str),
+                "db_size_mb": round(db_bytes / (1024 * 1024), 2),
+                "modified": mod_str.strip(),
+                "status": status_str.strip(),
+                "title": (title_str or f"Session {cid[:8]}").strip(),
+                "protected_reason": prot or "",
+            })
+    if total_count == 0 and items:
+        total_count = len(items)
+    return total_count, total_label, items
+
+
+def _parse_conversations_compact_dry_run(stdout: str) -> dict[str, Any]:
+    items: list[dict[str, Any]] = []
+    skipped_note = ""
+    summary_line = ""
+    row_re = re.compile(
+        r"^\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+"
+        r"([0-9]+(?:\.[0-9]+)?\s*(?:B|KB|MB|GB))\s+"
+        r"(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s*(.*)$"
+    )
+    for line in (stdout or "").splitlines():
+        s = line.strip()
+        if not s or s.startswith("Dry run only"):
+            continue
+        if s.startswith("No conversations to compact"):
+            summary_line = s
+            continue
+        if s.startswith("Matched ") and "to compact" in s:
+            summary_line = s
+            continue
+        if s.startswith("Skipping "):
+            skipped_note = s
+            continue
+        m_row = row_re.match(line)
+        if m_row:
+            cid, size_str, mod_str, title_str = m_row.groups()
+            items.append({
+                "conversation_id": cid,
+                "size_label": size_str.strip(),
+                "size_mb": _parse_human_size_to_mb(size_str),
+                "modified": mod_str.strip(),
+                "title": (title_str or f"Session {cid[:8]}").strip(),
+            })
+    return {
+        "count": len(items),
+        "total_mb": round(sum(i["size_mb"] for i in items), 2),
+        "summary": summary_line or (f"Matched {len(items)} conversation(s) to compact." if items else "No conversations to compact."),
+        "skipped_note": skipped_note,
+        "items": items,
+    }
+
+
+def _parse_conversations_clean_dry_run(stdout: str) -> tuple[str, list[dict[str, Any]]]:
+    items: list[dict[str, Any]] = []
+    summary_line = ""
+    row_re = re.compile(
+        r"^\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+"
+        r"([0-9]+(?:\.[0-9]+)?\s*(?:B|KB|MB|GB))\s+"
+        r"(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s+"
+        r"(\S+)\s*(.*)$"
+    )
+    for line in (stdout or "").splitlines():
+        s = line.strip()
+        if s.startswith("Matched ") and "to delete" in s:
+            summary_line = s
+            continue
+        if s.startswith("No conversations "):
+            summary_line = s
+            continue
+        m_row = row_re.match(line)
+        if m_row:
+            cid, size_str, mod_str, role_str, title_str = m_row.groups()
+            items.append({
+                "conversation_id": cid,
+                "size_label": size_str.strip(),
+                "size_mb": _parse_human_size_to_mb(size_str),
+                "modified": mod_str.strip(),
+                "role": role_str.strip(),
+                "title": (title_str or f"Session {cid[:8]}").strip(),
+            })
+    return summary_line, items
+
+
+async def list_conversations_disk_inventory(active_cids: Optional[set[str]] = None) -> dict[str, Any]:
+    rc, stdout, stderr = await _run_agy_cli(["conversations", "list", "--limit", "0", "--sort", "size"], timeout=15.0)
+    if rc != 0:
+        return {"success": False, "message": (stderr or stdout).strip() or "Failed to list conversations", "items": []}
+    total_count, total_label, items = _parse_conversations_list_stdout(stdout, active_cids=active_cids)
+    return {
+        "success": True,
+        "total_count": total_count,
+        "total_label": total_label,
+        "items": items,
+    }
+
+
+async def preview_conversations_compact() -> dict[str, Any]:
+    rc, stdout, stderr = await _run_agy_cli(["conversations", "compact", "--dry-run"], timeout=20.0)
+    if rc != 0:
+        return {"success": False, "message": (stderr or stdout).strip() or "Compact preview failed", "items": []}
+    parsed = _parse_conversations_compact_dry_run(stdout)
+    return {"success": True, **parsed}
+
+
+async def run_conversations_compact(active_cids: Optional[set[str]] = None) -> dict[str, Any]:
+    async with STORAGE_CLEANUP_LOCK:
+        rc, stdout, stderr = await _run_agy_cli(["conversations", "compact", "--yes"], timeout=60.0)
+        msg = (stdout or stderr).strip()
+        if rc != 0:
+            return {"success": False, "action": "compact", "message": msg or "Compaction failed"}
+        return {"success": True, "action": "compact", "message": msg or "Compaction complete."}
+
+
+async def undo_conversation_compact(cid: str, active_cids: Optional[set[str]] = None) -> dict[str, Any]:
+    clean_id = (cid or "").strip()
+    if not UUID_STRICT_RE.match(clean_id):
+        return {"success": False, "action": "undo", "message": "Invalid conversation ID."}
+    if active_cids and clean_id in active_cids:
+        return {"success": False, "action": "undo", "message": "Cannot restore an active conversation while it is open or running."}
+    async with STORAGE_CLEANUP_LOCK:
+        rc, stdout, stderr = await _run_agy_cli(["conversations", "compact", "--undo", clean_id], timeout=30.0)
+        msg = (stdout or stderr).strip()
+        if rc != 0:
+            return {"success": False, "action": "undo", "message": msg or "Restore failed"}
+        return {"success": True, "action": "undo", "conversation_id": clean_id, "message": msg or f"Restored backup for {clean_id[:8]}."}
+
+
+async def delete_compact_backups(target_ids: Optional[list[str]] = None) -> dict[str, Any]:
+    async with STORAGE_CLEANUP_LOCK:
+        if target_ids is not None:
+            valid_ids = [str(i).strip() for i in target_ids if UUID_STRICT_RE.match(str(i).strip())]
+            if not valid_ids:
+                return {"success": True, "action": "delete_backups", "deleted_count": 0, "message": "No backups to delete."}
+            last_msg = ""
+            for i in range(0, len(valid_ids), 50):
+                chunk = valid_ids[i : i + 50]
+                rc, stdout, stderr = await _run_agy_cli(
+                    ["conversations", "compact", "--delete-backups", "--yes", *chunk], timeout=30.0
+                )
+                last_msg = (stdout or stderr).strip()
+                if rc != 0:
+                    return {"success": False, "action": "delete_backups", "message": last_msg or "Failed deleting backups"}
+            return {"success": True, "action": "delete_backups", "deleted_count": len(valid_ids), "message": last_msg or f"Deleted {len(valid_ids)} backup(s)."}
+        rc, stdout, stderr = await _run_agy_cli(["conversations", "compact", "--delete-backups", "--yes"], timeout=30.0)
+        msg = (stdout or stderr).strip()
+        if rc != 0:
+            return {"success": False, "action": "delete_backups", "message": msg or "Failed deleting backups"}
+        return {"success": True, "action": "delete_backups", "message": msg or "Deleted all pre-compact backups."}
+
+
+async def expire_old_precompact_backups(max_age_days: int = PRECOMPACT_BACKUP_MAX_AGE_DAYS) -> dict[str, Any]:
+    """Deletes pre-compact backups older than max_age_days so idle auto-compaction reclaims disk space."""
+    if not CONVERSATIONS_PRECOMPACT_DIR.is_dir():
+        return {"success": True, "expired_count": 0, "freed_bytes": 0}
+    cutoff = time.time() - (max(1, int(max_age_days)) * 86400.0)
+    aged_ids: set[str] = set()
+    leftover_paths: list[Path] = []
+    try:
+        for entry in CONVERSATIONS_PRECOMPACT_DIR.iterdir():
+            try:
+                st = entry.lstat()
+            except OSError:
+                continue
+            if st.st_mtime >= cutoff:
+                continue
+            m_uuid = re.match(r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", entry.name)
+            if m_uuid:
+                aged_ids.add(m_uuid.group(1))
+            leftover_paths.append(entry)
+    except OSError:
+        return {"success": True, "expired_count": 0, "freed_bytes": 0}
+
+    if aged_ids:
+        await delete_compact_backups(sorted(aged_ids))
+
+    freed_bytes = 0
+    real_root = os.path.realpath(str(CONVERSATIONS_PRECOMPACT_DIR))
+    async with STORAGE_CLEANUP_LOCK:
+        for p in leftover_paths:
+            if not p.exists():
+                continue
+            try:
+                real_p = os.path.realpath(str(p))
+                if not _is_within_root(real_p, real_root) or real_p == real_root:
+                    continue
+                if p.lstat().st_mtime < cutoff:
+                    freed_bytes += _remove_path_bytes(p)
+            except OSError:
+                pass
+    return {"success": True, "expired_count": len(aged_ids), "freed_bytes": freed_bytes}
+
+
+async def preview_conversations_clean(
+    older_than: str = "30d",
+    keep_recent: int = 0,
+    min_size: str = "",
+    hidden_only: bool = False,
+    agent_filter: str = "",
+    active_cids: Optional[set[str]] = None,
+) -> dict[str, Any]:
+    age_val = (older_than or "30d").strip()
+    if not CLEAN_AGE_RE.match(age_val):
+        return {"success": False, "message": f"Invalid duration '{age_val}' (examples: 1d, 7d, 30d).", "candidates": [], "excluded": []}
+    try:
+        keep_n = max(0, min(500, int(keep_recent or 0)))
+    except (TypeError, ValueError):
+        keep_n = 0
+    args = ["conversations", "clean", "--dry-run", "--older-than", age_val]
+    if keep_n > 0:
+        args.extend(["--keep-recent", str(keep_n)])
+    size_val = (min_size or "").strip()
+    if size_val:
+        if not CLEAN_SIZE_RE.match(size_val):
+            return {"success": False, "message": f"Invalid min_size '{size_val}' (examples: 5MB, 50MB).", "candidates": [], "excluded": []}
+        args.extend(["--min-size", size_val.upper()])
+
+    supports_filters = _parse_semver(get_engine_status().get("version")) >= (1, 6, 7)
+    if supports_filters:
+        if hidden_only:
+            args.append("--hidden")
+        ag_val = (agent_filter or "").strip()
+        if ag_val:
+            if not CLEAN_AGENT_RE.match(ag_val):
+                return {"success": False, "message": "Invalid agent filter characters.", "candidates": [], "excluded": []}
+            args.extend(["--agent", ag_val])
+
+    rc, stdout, stderr = await _run_agy_cli(args, timeout=20.0)
+    if rc != 0:
+        return {"success": False, "message": (stderr or stdout).strip() or "Clean preview failed", "candidates": [], "excluded": []}
+
+    summary_line, raw_items = _parse_conversations_clean_dry_run(stdout)
+    app_settings = load_app_settings()
+    now_ts = time.time()
+    candidates: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
+    for item in raw_items:
+        cid = item["conversation_id"]
+        prot = _conversation_protection_reason(cid, active_cids, app_settings, now_ts)
+        if prot:
+            excluded.append({**item, "reason": prot})
+        else:
+            candidates.append(item)
+    return {
+        "success": True,
+        "summary": summary_line,
+        "candidates": candidates,
+        "candidate_count": len(candidates),
+        "total_mb": round(sum(c["size_mb"] for c in candidates), 2),
+        "excluded": excluded,
+        "excluded_count": len(excluded),
+        "engine_supports_clean_filters": supports_filters,
+    }
+
+
+async def execute_conversations_clean(
+    candidate_ids: list[str],
+    active_cids: Optional[set[str]] = None,
+    storage: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Explicit-ID guarded clean: NEVER runs `clean --older-than ... --yes` blindly."""
+    async with STORAGE_CLEANUP_LOCK:
+        app_settings = load_app_settings()
+        now_ts = time.time()
+        vetted: list[str] = []
+        skipped: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for raw_id in candidate_ids or []:
+            cid = str(raw_id or "").strip()
+            if not UUID_STRICT_RE.match(cid) or cid in seen:
+                continue
+            seen.add(cid)
+            prot = _conversation_protection_reason(cid, active_cids, app_settings, now_ts)
+            if prot:
+                skipped.append({"conversation_id": cid, "reason": prot})
+                continue
+            vetted.append(cid)
+
+        if not vetted:
+            return {
+                "success": True,
+                "deleted_count": 0,
+                "deleted_ids": [],
+                "skipped_count": len(skipped),
+                "message": "No eligible conversations remained after protection checks.",
+            }
+
+        deleted_ids: list[str] = []
+        last_msg = ""
+        for i in range(0, len(vetted), 50):
+            chunk = vetted[i : i + 50]
+            rc, stdout, stderr = await _run_agy_cli(["conversations", "clean", "--yes", *chunk], timeout=60.0)
+            last_msg = (stdout or stderr).strip()
+            if rc != 0:
+                return {
+                    "success": False,
+                    "deleted_count": len(deleted_ids),
+                    "deleted_ids": deleted_ids,
+                    "skipped_count": len(skipped),
+                    "message": last_msg or "Failed deleting selected conversations",
+                }
+            deleted_ids.extend(chunk)
+
+        if deleted_ids:
+            del_set = set(deleted_ids)
+
+            def _mut_clean(cur: dict[str, Any]) -> None:
+                sw = dict(cur.get("session_workspaces") or {})
+                for d_id in del_set:
+                    sw.pop(d_id, None)
+                cur["session_workspaces"] = sw
+                sc = dict(cur.get("session_configs") or {})
+                for d_id in del_set:
+                    sc.pop(d_id, None)
+                cur["session_configs"] = sc
+
+            try:
+                update_app_settings(_mut_clean)
+            except Exception:
+                pass
+            if storage is not None and hasattr(storage, "discard_transient_summary"):
+                for d_id in del_set:
+                    storage.discard_transient_summary(d_id)
+
+        return {
+            "success": True,
+            "deleted_count": len(deleted_ids),
+            "deleted_ids": deleted_ids,
+            "skipped_count": len(skipped),
+            "message": last_msg or f"Deleted {len(deleted_ids)} conversation(s).",
+        }
 
 
 def _dir_size_bytes(path: Path) -> int:
@@ -4880,7 +5526,9 @@ def get_storage_status_sync() -> dict[str, Any]:
     ]
     conv_paths = [
         CONVERSATIONS_DIR,
+        CONVERSATIONS_PRECOMPACT_DIR,
         BRAIN_DIR,
+        UPLOADS_DIR,
         GEMINI_DIR / "log",
         MCP_BIN_DIR,
     ]
@@ -4905,7 +5553,12 @@ def get_storage_status_sync() -> dict[str, Any]:
 
     container_bytes = sum(sizes.get(p, 0) for p in container_paths if p in sizes)
     caches_bytes = sum(sizes.get(p, 0) for p in cache_paths if p in sizes)
-    conversations_bytes = sum(sizes.get(p, 0) for p in conv_paths if p in sizes)
+    conv_db_bytes = sizes.get(CONVERSATIONS_DIR, 0)
+    precompact_bytes = sizes.get(CONVERSATIONS_PRECOMPACT_DIR, 0)
+    brain_bytes = sizes.get(BRAIN_DIR, 0)
+    uploads_bytes = sizes.get(UPLOADS_DIR, 0)
+    logs_mcp_bytes = sizes.get(GEMINI_DIR / "log", 0) + sizes.get(MCP_BIN_DIR, 0)
+    conversations_bytes = conv_db_bytes + precompact_bytes + brain_bytes + uploads_bytes + logs_mcp_bytes
 
     # Subtract counted descendants inside USR_DIR (e.g., alpine-rootfs) so USR_DIR is not double-counted
     usr_overlap = 0
@@ -4926,15 +5579,31 @@ def get_storage_status_sync() -> dict[str, Any]:
     total_files_bytes = total_sizes[files_root]
 
     state = load_storage_cleanup_state()
+    retention = load_storage_retention_config()
+    backups = _list_precompact_backups_sync()
+    engine_ver = get_engine_status().get("version")
 
     def _to_mb(b: int) -> float:
         return round(b / (1024 * 1024), 1)
 
+    conv_storage_total_mb = _to_mb(conv_db_bytes + precompact_bytes + brain_bytes + uploads_bytes)
+
     return {
         "total_mb": _to_mb(total_files_bytes),
+        "conversation_storage_total_mb": conv_storage_total_mb,
+        "pressure_warning": conv_storage_total_mb >= STORAGE_PRESSURE_THRESHOLD_MB,
+        "pressure_threshold_mb": STORAGE_PRESSURE_THRESHOLD_MB,
+        "engine_supports_clean_filters": _parse_semver(engine_ver) >= (1, 6, 7),
+        "retention": retention,
+        "precompact_backups": backups,
         "categories": {
             "container_packages_mb": _to_mb(container_bytes),
             "build_caches_mb": _to_mb(caches_bytes),
+            "conversations_db_mb": _to_mb(conv_db_bytes),
+            "conversations_precompact_mb": _to_mb(precompact_bytes),
+            "brain_mb": _to_mb(brain_bytes),
+            "uploads_mb": _to_mb(uploads_bytes),
+            "logs_mcp_mb": _to_mb(logs_mcp_bytes),
             "conversations_brain_mb": _to_mb(conversations_bytes),
             "runtime_sdk_mb": _to_mb(runtime_sdk_bytes),
             "other_mb": _to_mb(max(0, total_files_bytes - (container_bytes + caches_bytes + conversations_bytes + runtime_sdk_bytes))),
@@ -5896,11 +6565,40 @@ class AntigravityStorageEngine:
     """
 
     def __init__(self) -> None:
+        self._transient_summaries: dict[str, dict[str, Any]] = {}
         self._init_sqlite_wal()
         try:
             self.purge_all_ghost_sessions()
         except Exception:
             pass
+
+    def register_transient_summary(
+        self,
+        cid: str,
+        title: str,
+        workspace: str,
+        preview: str = "",
+        step_count: int = 0,
+    ) -> None:
+        """Caches a newly forked conversation until agy lazily writes its conversation_summaries.db row."""
+        clean_id = (cid or "").strip()
+        if not clean_id:
+            return
+        ws_list = [workspace] if (workspace and Path(workspace).is_dir()) else []
+        self._transient_summaries[clean_id] = {
+            "conversation_id": clean_id,
+            "title": (title or f"Session {clean_id[:8]}").strip(),
+            "preview": preview or "",
+            "step_count": int(step_count or 0),
+            "last_modified_time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "workspaces": ws_list,
+            "status": "CASCADE_RUN_STATUS_IDLE",
+            "project_id": "",
+            "agent_name": "antigravity",
+        }
+
+    def discard_transient_summary(self, cid: str) -> None:
+        self._transient_summaries.pop((cid or "").strip(), None)
 
     def purge_all_ghost_sessions(self, active_cids: Optional[set[str]] = None) -> list[str]:
         """Scans SQLite and Protobuf summaries stores, permanently pruning any orphan/ghost
@@ -6223,6 +6921,25 @@ class AntigravityStorageEngine:
         except Exception as exc:
             logger.warning("SQLite read warning on conversation_summaries.db: %s", exc)
 
+        # Merge transient summaries (e.g. freshly ACP-forked chats awaiting lazy DB row)
+        if self._transient_summaries:
+            persisted_ids = {r["conversation_id"] for r in results}
+            q_low = search_query.strip().lower()
+            transient_add: list[dict[str, Any]] = []
+            for t_cid in list(self._transient_summaries.keys()):
+                if t_cid in persisted_ids:
+                    self._transient_summaries.pop(t_cid, None)
+                    continue
+                entry = self._transient_summaries[t_cid]
+                if q_low and q_low not in entry["title"].lower() and q_low not in entry["preview"].lower() and q_low not in t_cid.lower():
+                    continue
+                transient_add.append(dict(entry))
+            if transient_add:
+                results = transient_add + results
+                results.sort(key=lambda r: str(r.get("last_modified_time") or ""), reverse=True)
+                if limit and len(results) > limit:
+                    results = results[:limit]
+
         return results
 
     def get_conversation_meta(self, conversation_id: str) -> dict[str, Any]:
@@ -6230,6 +6947,8 @@ class AntigravityStorageEngine:
         for s in sessions:
             if s["conversation_id"] == conversation_id:
                 return s
+        if conversation_id in self._transient_summaries:
+            return dict(self._transient_summaries[conversation_id])
         pbtxt_path = ANNOTATIONS_DIR / f"{conversation_id}.pbtxt"
         annot_title = ""
         if pbtxt_path.exists():
@@ -6300,6 +7019,9 @@ class AntigravityStorageEngine:
             except Exception as exc:
                 logger.warning("Failed updating conversation_metadata.json for %s: %s", cid, exc)
 
+        if cid in self._transient_summaries:
+            self._transient_summaries[cid]["title"] = clean_title
+
         logger.info("Renamed conversation %s to '%s'", cid, clean_title)
         return True
 
@@ -6311,56 +7033,23 @@ class AntigravityStorageEngine:
 
         ws_uri = f"file://{clean_path}"
 
-        # 1. Update conversations/<cid>.db (trajectory_metadata_blob)
-        conv_db = CONVERSATIONS_DIR / f"{cid}.db"
-        if conv_db.exists():
-            try:
-                conn = sqlite3.connect(conv_db, timeout=5.0)
-                with conn:
-                    cur = conn.cursor()
-                    row = cur.execute("SELECT id, data FROM trajectory_metadata_blob WHERE id = 'main'").fetchone()
-                    if not row:
-                        row = cur.execute("SELECT id, data FROM trajectory_metadata_blob LIMIT 1").fetchone()
-                    if row and row[1]:
-                        patched_blob = patch_trajectory_metadata_blob(row[1], ws_uri)
-                        cur.execute("UPDATE trajectory_metadata_blob SET data = ? WHERE id = ?", (patched_blob, row[0]))
-                    try:
-                        for em_idx, em_data in cur.execute("SELECT idx, data FROM executor_metadata").fetchall():
-                            if em_data:
-                                cur.execute(
-                                    "UPDATE executor_metadata SET data = ? WHERE idx = ?",
-                                    (patch_executor_metadata(em_data, ws_uri), em_idx),
-                                )
-                    except Exception as em_exc:
-                        logger.warning("Failed patching executor_metadata for %s: %s", cid, em_exc)
-                conn.close()
-                logger.info("Updated trajectory_metadata_blob for %s to %s", cid, clean_path)
-            except Exception as exc:
-                logger.warning("Failed updating trajectory_metadata_blob in %s: %s", conv_db, exc)
-
-        # 2. Update conversation_summaries.db (workspace_uris and raw_summary)
+        # v1.10.0 Spec 02: Protobuf blob mutation retired on agy >= 1.6.6;
+        # session/resume & session/new accept explicit `cwd` natively.
+        # 1. Update conversation_summaries.db workspace_uris column for display parity
         if SUMMARIES_DB.exists():
             try:
                 conn = sqlite3.connect(SUMMARIES_DB, timeout=5.0)
                 with conn:
-                    cur = conn.cursor()
-                    cur.execute(
+                    conn.execute(
                         "UPDATE conversation_summaries SET workspace_uris = ? WHERE conversation_id = ?",
                         (json.dumps([ws_uri]), cid),
                     )
-                    row = cur.execute("SELECT raw_summary FROM conversation_summaries WHERE conversation_id = ?", (cid,)).fetchone()
-                    if row and row[0]:
-                        try:
-                            patched_raw = patch_raw_summary_workspace(row[0], ws_uri)
-                            cur.execute("UPDATE conversation_summaries SET raw_summary = ? WHERE conversation_id = ?", (patched_raw, cid))
-                        except Exception:
-                            pass
                 conn.close()
                 logger.info("Updated conversation_summaries.db workspace for %s to '%s'", cid, clean_path)
             except Exception as exc:
                 logger.warning("Failed updating workspace in conversation_summaries.db: %s", exc)
 
-        # 3. Update cache/conversation_metadata.json if present
+        # 2. Update cache/conversation_metadata.json if present
         if CONV_METADATA_JSON.exists():
             try:
                 meta_dict = json.loads(CONV_METADATA_JSON.read_text(encoding="utf-8"))
@@ -6375,7 +7064,7 @@ class AntigravityStorageEngine:
             except Exception as exc:
                 logger.warning("Failed updating conversation_metadata.json for %s: %s", cid, exc)
 
-        # 4. Update cache/last_conversations.json
+        # 3. Update cache/last_conversations.json
         last_conv_file = CACHE_DIR / "last_conversations.json"
         if last_conv_file.exists():
             try:
@@ -6385,6 +7074,10 @@ class AntigravityStorageEngine:
                     last_conv_file.write_text(json.dumps(last_convs, indent=2), encoding="utf-8")
             except Exception:
                 pass
+
+        # 4. Update transient summary if present
+        if cid in self._transient_summaries:
+            self._transient_summaries[cid]["workspaces"] = [clean_path]
 
         # 5. Persist mapping in app_settings.json atomically
         try:
@@ -6514,6 +7207,7 @@ class AntigravityStorageEngine:
                 except Exception:
                     pass
 
+            self.discard_transient_summary(cid)
             logger.info("Deleted conversation %s permanently from all stores", cid)
             return True
         except Exception as exc:
@@ -6966,6 +7660,7 @@ class AntigravityStorageEngine:
                     continue
 
                 # Ensure an active assistant turn accumulator exists
+                ev_step = event.get("step_index")
                 if current_assistant is None:
                     current_assistant = {
                         "id": event.get("id") or f"a-{line_num}",
@@ -6975,8 +7670,12 @@ class AntigravityStorageEngine:
                         "tools": [],
                         "timestamp": timestamp,
                         "usage": event.get("usage") or {},
-                        "step_index": event.get("step_index"),
+                        "step_index": ev_step,
+                        "message_id": f"step-{ev_step}" if ev_step is not None else None,
                     }
+                elif ev_step is not None and etype in ("PLANNER_RESPONSE", "ASSISTANT", "MODEL", "TEXT", "RESPONSE"):
+                    current_assistant["message_id"] = f"step-{ev_step}"
+                    current_assistant["step_index"] = ev_step
 
                 # 2. Thinking / Reasoning Step
                 if (
@@ -7251,6 +7950,7 @@ class TurnSnapshot:
     raw_thoughts: str = ""
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     start_time: float = field(default_factory=time.time)
+    message_id: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -7260,6 +7960,7 @@ class TurnSnapshot:
             "raw_thoughts": self.raw_thoughts,
             "tool_calls": self.tool_calls,
             "start_time": self.start_time,
+            "message_id": self.message_id,
         }
 
 # ---------------------------------------------------------------------------
@@ -7620,10 +8321,20 @@ def _extract_permission_diffs(tool_call: dict[str, Any]) -> list[dict[str, str]]
     return diffs
 
 
+class AcpRpcError(RuntimeError):
+    """Preserves JSON-RPC error code from agy acp (e.g. -32002 not loaded, -32602 invalid messageId)."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = int(code)
+        self.message = str(message)
+
+
 @dataclass
 class SessionExecutionContext:
     conversation_id: str
     workspace: str = field(default_factory=get_default_workspace)
+    pending_workspace: Optional[str] = None
     title: str = ""
     current_action: str = ""
     active_prompt: str = ""
@@ -7643,6 +8354,9 @@ class SessionExecutionContext:
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_thinking_tokens: int = 0
+    context_used_tokens: int = 0
+    context_limit_tokens: int = 0
+    context_used_pct: float = 0.0
     turn_count: int = 0
     created_at: float = field(default_factory=time.time)
     last_activity: float = field(default_factory=time.time)
@@ -7741,6 +8455,10 @@ class AgyProcessOrchestrator:
         self._acp_loading_sessions: set[str] = set()
         self._spontaneous_turn_watchdogs: dict[str, asyncio.Task] = {}
         self._acp_initialized: bool = False
+        self._acp_supports_fork: bool = False
+        self._acp_available_commands: set[str] = set()
+        self._acp_agent_capabilities: dict[str, Any] = {}
+        self._acp_capture_buffers: dict[str, list[str]] = {}
         self._acp_reader_task: Optional[asyncio.Task] = None
         self._acp_stderr_task: Optional[asyncio.Task] = None
         self._acp_cwd: Optional[str] = None
@@ -7753,6 +8471,7 @@ class AgyProcessOrchestrator:
         self._pending_task_completions: dict[str, list[dict[str, Any]]] = defaultdict(list)
         self._pending_task_timers: dict[str, asyncio.Task] = {}
         self._bg_watcher_task: Optional[asyncio.Task] = None
+        self._bg_watcher_wakeup: asyncio.Event = asyncio.Event()
         self._seen_bg_message_files: set[str] = set()
         self._seen_completed_tasks: set[str] = set()
         self._stopped_by_user_tasks: set[str] = set()
@@ -8016,37 +8735,36 @@ class AgyProcessOrchestrator:
                                 "close": {},
                                 "load": {},
                                 "list": {},
+                                "fork": {},
                             },
                         },
                     },
                     timeout=15.0,
                 )
+                agent_caps = init_res.get("agentCapabilities") if isinstance(init_res, dict) else {}
+                self._acp_agent_capabilities = agent_caps if isinstance(agent_caps, dict) else {}
+                sess_caps = (self._acp_agent_capabilities.get("sessionCapabilities") or {})
+                self._acp_supports_fork = isinstance(sess_caps, dict) and (sess_caps.get("fork") is not None)
                 self._acp_initialized = True
                 self.ensure_bg_task_watcher()
-                logger.info("agy acp daemon initialized: %s", init_res.get("agentInfo", {}))
+                logger.info(
+                    "agy acp daemon initialized: %s (fork=%s)",
+                    init_res.get("agentInfo", {}),
+                    self._acp_supports_fork,
+                )
             except Exception as e:
                 logger.error("Failed to initialize agy acp daemon: %s", e)
                 raise
 
     async def sync_acp_cwd(self, workspace: Optional[str], current_cid: str = "") -> bool:
-        """Restarts the ACP daemon in `workspace` so tool execution (pwd, run_command) follows it.
-        The Go daemon uses its process cwd for command execution, so this is the only reliable way.
-        Skipped when other sessions are mid-turn to avoid interrupting them."""
+        """v1.10.0 Spec 02: Zero-restart cwd switching on agy >= 1.6.6.
+        Records desired cwd only before daemon startup; never kills or restarts agy acp."""
         if not workspace or not Path(workspace).is_dir():
             return False
         ws = str(Path(workspace).resolve())
-        self._desired_acp_cwd = ws
-        if self._acp_cwd == ws:
-            return False
         if self.acp_proc is None or self.acp_proc.returncode is not None:
-            return False
-        busy = [c for c in self._sessions.values() if c.is_running and c.conversation_id != current_cid]
-        if busy:
-            logger.info("Deferring ACP cwd switch to %s: %d other session(s) running", ws, len(busy))
-            return False
-        logger.info("Recycling ACP daemon to switch cwd %s -> %s", self._acp_cwd, ws)
-        await self.recycle_acp_daemon()
-        return True
+            self._desired_acp_cwd = ws
+        return False
 
     async def close_acp_session(self, cid: str) -> None:
         """Closes and evicts a specific session from the agy acp daemon (ARGON-18-02)."""
@@ -8262,7 +8980,16 @@ class AgyProcessOrchestrator:
 
         while True:
             try:
-                await asyncio.sleep(1.0)
+                has_active_work = (
+                    any(c.is_running for c in self._sessions.values())
+                    or bool(self.active_background_tasks)
+                )
+                sleep_sec = 2.5 if has_active_work else 10.0
+                self._bg_watcher_wakeup.clear()
+                try:
+                    await asyncio.wait_for(self._bg_watcher_wakeup.wait(), timeout=sleep_sec)
+                except asyncio.TimeoutError:
+                    pass
                 if not BRAIN_DIR.exists():
                     continue
 
@@ -8549,7 +9276,9 @@ class AgyProcessOrchestrator:
                                     "duration": duration,
                                     "output_snippet": output_snippet[:600],
                                 })
-                                if not is_agent_turn_running:
+                                # agy >= 1.6.6 delivers ACP-ingested completions natively in-turn/wake-up;
+                                # only schedule fallback feedback for un-ingested raw PID exits.
+                                if not is_agent_turn_running and not is_acp_ingested:
                                     self._schedule_background_feedback(cid)
                         else:
                             if full_task_id not in self.active_background_tasks:
@@ -8744,6 +9473,7 @@ class AgyProcessOrchestrator:
                         "status": "DONE",
                         "stop_reason": "end_turn",
                         "usage": usage_summary,
+                        "message_id": ctx.active_snapshot.message_id if ctx.active_snapshot else None,
                     })
                     await self.broadcast({
                         "type": "session_status",
@@ -8856,6 +9586,26 @@ class AgyProcessOrchestrator:
             session_id = params.get("sessionId")
             update = params.get("update") or {}
             cid = self._acp_session_to_cid.get(session_id, session_id)
+
+            # 0. Intercept internal slash-command capture buffers (e.g. ACP /usage)
+            if session_id and session_id in self._acp_capture_buffers:
+                su_type_cap = update.get("sessionUpdate")
+                if su_type_cap == "agent_message_chunk":
+                    content = update.get("content") or {}
+                    if isinstance(content, dict):
+                        txt = content.get("text") or ""
+                    elif isinstance(content, str):
+                        txt = content
+                    else:
+                        txt = ""
+                    if txt:
+                        self._acp_capture_buffers[session_id].append(txt)
+                elif su_type_cap == "available_commands_update":
+                    cmds = update.get("availableCommands") or []
+                    self._acp_available_commands = {
+                        str(c.get("name")) for c in cmds if isinstance(c, dict) and c.get("name")
+                    }
+                return
 
             # 1. Suppress replay notifications during session loading
             if (session_id and session_id in self._acp_loading_sessions) or (cid and cid in self._acp_loading_sessions):
@@ -9262,8 +10012,8 @@ class AgyProcessOrchestrator:
                         f"Antigravity CLI binary not found at {AGY_BIN}. Ensure `agy` is installed in Termux."
                     )
 
-                if not is_oauth_token_valid():
-                    logger.info("OAuth token invalid or missing. Triggering auth overlay interception...")
+                if not is_any_auth_configured():
+                    logger.info("No valid OAuth token, GEMINI_API_KEY, or AGY_ADC_AUTH configured. Triggering auth overlay...")
                     self._pending_auth_prompt = prompt
                     self._pending_auth_attachments = attachments or []
                     self.auth_cid = cid
@@ -9287,12 +10037,21 @@ class AgyProcessOrchestrator:
                     )
                     return
 
-                # Ensure ACP daemon runs in this session's workspace, then is ready
-                try:
-                    await self.sync_acp_cwd(ctx.workspace, current_cid=cid)
-                except Exception as cwd_err:
-                    logger.warning("ACP cwd sync failed: %s", cwd_err)
+                # v1.10.0 Spec 02: Zero-restart per-session cwd via session/new & session/resume
+                self._bg_watcher_wakeup.set()
                 await self.ensure_acp_daemon()
+
+                if cid and ctx.pending_workspace:
+                    pending_ws = ctx.pending_workspace
+                    ctx.pending_workspace = None
+                    if Path(pending_ws).is_dir():
+                        ctx.workspace = pending_ws
+                        self.storage.update_conversation_workspace(cid, pending_ws)
+                        if cid in self._acp_sessions:
+                            try:
+                                await self.close_acp_session(cid)
+                            except Exception:
+                                pass
 
                 # Resolve or initialize ACP session
                 acp_session_id = self._acp_sessions.get(cid)
@@ -9304,7 +10063,11 @@ class AgyProcessOrchestrator:
                                 def_ws = get_default_workspace()
                                 ws_candidate = ctx.workspace if (ctx.workspace and Path(ctx.workspace).is_dir()) else def_ws
                                 ws_uri = f"file://{ws_candidate}" if (ws_candidate and Path(ws_candidate).is_dir()) else f"file://{HOME_DIR}"
-                                new_res = await self.acp_call("session/new", {"workspaceUris": [ws_uri]}, timeout=30.0)
+                                new_res = await self.acp_call(
+                                    "session/new",
+                                    {"cwd": str(ws_candidate or HOME_DIR), "workspaceUris": [ws_uri]},
+                                    timeout=30.0,
+                                )
                                 real_cid = str(new_res.get("sessionId") or "")
                                 if not real_cid:
                                     raise RuntimeError("Failed to create ACP session: no sessionId returned")
@@ -9368,12 +10131,12 @@ class AgyProcessOrchestrator:
                                 logger.debug("session/resume failed for %s, trying session/load: %s", cid, resume_err)
                                 try:
                                     # Fallback 1: session/load restores session history without history fracture
-                                    load_res = await self.acp_call("session/load", {"sessionId": cid}, timeout=30.0)
+                                    load_res = await self.acp_call("session/load", {"sessionId": cid, "cwd": str(ws_candidate or HOME_DIR)}, timeout=30.0)
                                     acp_session_id = cid
                                     self._record_acp_default_effort(acp_session_id, load_res)
                                 except Exception as load_err:
                                     logger.debug("session/load failed for %s, falling back to session/new: %s", cid, load_err)
-                                    load_new = await self.acp_call("session/new", {"workspaceUris": [ws_uri]}, timeout=30.0)
+                                    load_new = await self.acp_call("session/new", {"cwd": str(ws_candidate or HOME_DIR), "workspaceUris": [ws_uri]}, timeout=30.0)
                                     real_cid = str(load_new.get("sessionId") or cid)
                                     acp_session_id = real_cid
                                     self._acp_session_to_cid[real_cid] = cid
@@ -9554,7 +10317,7 @@ class AgyProcessOrchestrator:
                         "status": "AUTH_REQUIRED",
                         "stop_reason": "auth_required",
                     })
-                    asyncio.create_task(self.trigger_in_app_login(turn_id=turn_id, cid=final_cid))
+                    asyncio.create_task(self.trigger_in_app_login(turn_id=turn_id, conversation_id=final_cid))
                     return
                 usage_info = prompt_res.get("usage") or {}
                 if usage_info:
@@ -9598,6 +10361,7 @@ class AgyProcessOrchestrator:
                         "status": "CANCELLED" if stop_reason == "cancelled" else "DONE",
                         "stop_reason": stop_reason,
                         "usage": usage_summary,
+                        "message_id": ctx.active_snapshot.message_id if ctx.active_snapshot else None,
                         "markdown": ctx.active_snapshot.raw_markdown if ctx.active_snapshot else "",
                         "content": ctx.active_snapshot.raw_markdown if ctx.active_snapshot else "",
                     }
@@ -9649,7 +10413,7 @@ class AgyProcessOrchestrator:
                         "status": "AUTH_REQUIRED",
                         "stop_reason": "auth_required",
                     })
-                    asyncio.create_task(self.trigger_in_app_login(turn_id=turn_id, cid=final_cid))
+                    asyncio.create_task(self.trigger_in_app_login(turn_id=turn_id, conversation_id=final_cid))
                 elif ctx.interrupted:
                     await self.broadcast(
                         {
@@ -9722,12 +10486,201 @@ class AgyProcessOrchestrator:
                         self._schedule_background_feedback(final_cid)
                 self._gc_idle_sessions()
                 sync_google_oauth_to_keystore()
+                if final_cid and ctx.pending_workspace:
+                    new_ws = ctx.pending_workspace
+                    ctx.pending_workspace = None
+                    if Path(new_ws).is_dir():
+                        ctx.workspace = new_ws
+                        self.storage.update_conversation_workspace(final_cid, new_ws)
+                        if final_cid in self._acp_sessions:
+                            try:
+                                await self.close_acp_session(final_cid)
+                            except Exception as close_err:
+                                logger.debug("Deferred workspace close_acp_session error for %s: %s", final_cid, close_err)
                 if self._needs_acp_recycle and not self.is_running:
                     self._needs_acp_recycle = False
                     try:
                         await self.recycle_acp_daemon()
                     except Exception as exc:
                         logger.warning("Deferred post-swap ACP recycle warning: %s", exc)
+
+    async def fork_acp_session(
+        self,
+        orig_cid: str,
+        workspace: str,
+        branch_name: Optional[str] = None,
+        message_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Native ACP session/fork (agy >= 1.6.6) with zero SQLite backup or brain copytree."""
+        await self.ensure_acp_daemon()
+        app_settings = load_app_settings()
+        saved_ws = (app_settings.get("session_workspaces") or {}).get(orig_cid)
+        resolved_ws = saved_ws if (saved_ws and Path(saved_ws).is_dir()) else (
+            workspace if (workspace and Path(workspace).is_dir()) else get_default_workspace()
+        )
+        resolved_ws = str(Path(resolved_ws).resolve())
+
+        params: dict[str, Any] = {
+            "sessionId": orig_cid,
+            "cwd": resolved_ws,
+        }
+        clean_msg_id = (message_id or "").strip() or None
+        if clean_msg_id:
+            params["_meta"] = {
+                "jetbrains": {
+                    "air": {
+                        "fork": {
+                            "messageId": clean_msg_id,
+                        }
+                    }
+                }
+            }
+
+        try:
+            res = await self.acp_call("session/fork", params, timeout=30.0)
+        except AcpRpcError as err:
+            if err.code == -32002:
+                # Session not loaded in daemon; resume once and retry
+                await self.acp_call(
+                    "session/resume",
+                    {
+                        "sessionId": orig_cid,
+                        "cwd": resolved_ws,
+                        "workspaceUris": [f"file://{resolved_ws}"],
+                    },
+                    timeout=15.0,
+                )
+                res = await self.acp_call("session/fork", params, timeout=30.0)
+            else:
+                raise
+
+        new_cid = str((res or {}).get("sessionId") or "").strip()
+        if not new_cid:
+            raise RuntimeError("session/fork returned no sessionId")
+
+        self._acp_sessions[new_cid] = new_cid
+        self._acp_session_to_cid[new_cid] = new_cid
+        self._record_acp_default_effort(new_cid, res)
+
+        # Propagate workspace override to the forked session
+        def _mut_ws(cur: dict[str, Any]) -> None:
+            sw = dict(cur.get("session_workspaces") or {})
+            sw[new_cid] = resolved_ws
+            cur["session_workspaces"] = sw
+        update_app_settings(_mut_ws)
+
+        # Lightweight transcript seeding (JSONL lines only; zero sqlite3.backup / brain copytree)
+        src_tx = BRAIN_DIR / orig_cid / ".system_generated" / "logs" / "transcript.jsonl"
+        dst_tx = BRAIN_DIR / new_cid / ".system_generated" / "logs" / "transcript.jsonl"
+        seeded_steps = 0
+        if not dst_tx.exists() and src_tx.is_file():
+            max_step: Optional[int] = None
+            if clean_msg_id:
+                m_step = re.match(r"^step-(\d+)$", clean_msg_id)
+                if m_step:
+                    max_step = int(m_step.group(1))
+            try:
+                kept_lines: list[str] = []
+                with src_tx.open("r", encoding="utf-8", errors="replace") as sf:
+                    for raw_line in sf:
+                        if max_step is None:
+                            kept_lines.append(raw_line)
+                            seeded_steps += 1
+                            continue
+                        try:
+                            ev = json.loads(raw_line)
+                            s_idx = ev.get("step_index")
+                            if s_idx is None or int(s_idx) <= max_step:
+                                kept_lines.append(raw_line)
+                                seeded_steps += 1
+                        except Exception:
+                            kept_lines.append(raw_line)
+                if kept_lines:
+                    dst_tx.parent.mkdir(parents=True, exist_ok=True)
+                    dst_tx.write_text("".join(kept_lines), encoding="utf-8")
+            except Exception as tx_err:
+                logger.debug("Lightweight transcript seed skipped for fork %s: %s", new_cid, tx_err)
+
+        orig_meta = self.storage.get_conversation_meta(orig_cid)
+        base_title = orig_meta.get("title") or f"Session {orig_cid[:8]}"
+        effective_title = (branch_name or "").strip() or (
+            f"[Fork] {base_title}" if clean_msg_id else f"[Branch] {base_title}"
+        )
+        self.storage.rename_conversation(new_cid, effective_title)
+        self.storage.register_transient_summary(
+            new_cid,
+            effective_title,
+            resolved_ws,
+            preview=str(orig_meta.get("preview") or ""),
+            step_count=seeded_steps or int(orig_meta.get("step_count") or 0),
+        )
+        logger.info("ACP session/fork %s -> %s ('%s', message_id=%s)", orig_cid[:8], new_cid[:8], effective_title, clean_msg_id)
+        return {"conversation_id": new_cid, "title": effective_title, "workspace": resolved_ws}
+
+    async def execute_acp_slash_usage(self, ctx: SessionExecutionContext) -> Optional[str]:
+        """Sends bare `/usage` via ACP in an idle active session (zero subprocess spawn)."""
+        cid = ctx.conversation_id
+        if (
+            not _is_valid_session_cid(cid)
+            or ctx.is_running
+            or ctx.turn_lock.locked()
+            or not self._acp_initialized
+            or "usage" not in self._acp_available_commands
+        ):
+            return None
+
+        async with ctx.turn_lock:
+            acp_sid = self._acp_sessions.get(cid)
+            if not acp_sid:
+                ws_candidate = ctx.workspace if (ctx.workspace and Path(ctx.workspace).is_dir()) else get_default_workspace()
+                ws_uri = f"file://{ws_candidate}" if (ws_candidate and Path(ws_candidate).is_dir()) else f"file://{HOME_DIR}"
+                try:
+                    self._acp_loading_sessions.add(cid)
+                    await self.acp_call(
+                        "session/resume",
+                        {"sessionId": cid, "cwd": str(ws_candidate or HOME_DIR), "workspaceUris": [ws_uri]},
+                        timeout=15.0,
+                    )
+                    acp_sid = cid
+                    self._acp_sessions[cid] = cid
+                    self._acp_session_to_cid[cid] = cid
+                except Exception as exc:
+                    logger.debug("ACP /usage resume failed for %s: %s", cid[:8], exc)
+                    return None
+                finally:
+                    self._acp_loading_sessions.discard(cid)
+
+            self._acp_capture_buffers[acp_sid] = []
+            try:
+                await self.acp_call(
+                    "session/prompt",
+                    {"sessionId": acp_sid, "prompt": [{"type": "text", "text": "/usage"}]},
+                    timeout=15.0,
+                )
+                captured = "".join(self._acp_capture_buffers.get(acp_sid) or []).strip()
+                if captured:
+                    m_ctx = re.search(r"Context:\s*([0-9,]+)\s*/\s*([0-9,]+)\s*tokens", captured)
+                    if m_ctx:
+                        used_t = int(m_ctx.group(1).replace(",", ""))
+                        limit_t = int(m_ctx.group(2).replace(",", ""))
+                        if limit_t > 0:
+                            ctx.context_used_tokens = used_t
+                            ctx.context_limit_tokens = limit_t
+                            ctx.context_used_pct = round(min(100.0, (used_t / limit_t) * 100.0), 2)
+                            await self.broadcast({
+                                "type": "context_usage",
+                                "conversation_id": cid,
+                                "used_tokens": used_t,
+                                "limit_tokens": limit_t,
+                                "used_pct": ctx.context_used_pct,
+                            })
+                    return captured
+                return None
+            except Exception as exc:
+                logger.debug("ACP /usage failed for %s: %s", cid[:8], exc)
+                return None
+            finally:
+                self._acp_capture_buffers.pop(acp_sid, None)
 
     _SESSION_IDLE_TTL = 30 * 60  # 30 minutes
 
@@ -9758,6 +10711,11 @@ class AgyProcessOrchestrator:
         proc_to_kill = self.auth_proc
         self.auth_proc = None
         if proc_to_kill:
+            if getattr(proc_to_kill, "stdin", None) is not None:
+                try:
+                    proc_to_kill.stdin.close()
+                except Exception:
+                    pass
             async def _reap_proc(p):
                 try:
                     if p.returncode is None:
@@ -9796,6 +10754,9 @@ class AgyProcessOrchestrator:
         self._auth_token_target = None
         if self._auth_temp_home:
             try:
+                temp_tok = Path(self._auth_temp_home) / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+                if temp_tok.exists():
+                    wipe_file_zero_fill(temp_tok)
                 shutil.rmtree(self._auth_temp_home, ignore_errors=True)
             except Exception:
                 pass
@@ -9841,12 +10802,15 @@ class AgyProcessOrchestrator:
         if isolated_target and self._auth_token_target.exists():
             try:
                 raw_tok = self._auth_token_target.read_text(encoding="utf-8")
-                if len(raw_tok) > 50:
+                parsed_tok = json.loads(raw_tok)
+                if len(raw_tok) > 50 and _is_valid_oauth_payload_dict(parsed_tok):
                     GEMINI_DIR.mkdir(parents=True, exist_ok=True)
                     os.chmod(str(GEMINI_DIR), 0o700)
                     atomic_write_secure(str(real_token_file), raw_tok, mode=0o600)
                     promoted = True
                     logger.info("Promoted newly authenticated OAuth token to %s", real_token_file)
+                else:
+                    logger.warning("Refused promoting invalid OAuth payload from isolated HOME")
             except Exception as exc:
                 logger.warning("Failed promoting OAuth token from isolated HOME: %s", exc)
 
@@ -9893,12 +10857,14 @@ class AgyProcessOrchestrator:
             )
 
     async def submit_auth_code(self, code: str) -> bool:
-        clean_code = code.strip().strip("'\"`")
+        import urllib.parse
+
+        clean_code = (code or "").strip().strip("'\"`")
         if "code=" in clean_code:
             m = re.search(r"[?&]code=([^&\s]+)", clean_code)
             if m:
-                import urllib.parse
                 clean_code = urllib.parse.unquote(m.group(1))
+        clean_code = clean_code.replace("\r", "").replace("\n", "").strip()
 
         if not clean_code:
             await self.broadcast({
@@ -9907,94 +10873,76 @@ class AgyProcessOrchestrator:
             })
             return False
 
-        if not self.is_authenticating or not self.auth_proc or self.auth_master is None:
+        proc = self.auth_proc
+        if not self.is_authenticating or not proc or not proc.stdin:
             await self.broadcast({
                 "type": "auth_failed",
                 "error": "No active authentication session waiting for a code. Please try signing in again.",
             })
             return False
 
+        # Cancel background monitor so submit_auth_code owns proc.communicate() cleanly
+        if self.auth_waiter_task and not self.auth_waiter_task.done():
+            self.auth_waiter_task.cancel()
+            self.auth_waiter_task = None
+
         token_file = self._auth_token_target or (GEMINI_DIR / "antigravity-oauth-token")
-        initial_mtime = token_file.stat().st_mtime if token_file.exists() else 0
 
         try:
-            # Write code + CRLF (\r\n) to master PTY (essential for terminal raw mode)
-            os.write(self.auth_master, (clean_code + "\r\n").encode("utf-8"))
+            proc.stdin.write((clean_code + "\n").encode("utf-8"))
+            await proc.stdin.drain()
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
 
-            success = False
-            output_tail = ""
-            start_poll = time.time()
-            while time.time() - start_poll < 20.0:
-                await asyncio.sleep(0.3)
+            stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=20.0)
+            output_tail = (
+                ((stdout_b or b"").decode("utf-8", "replace") + "\n" + (stderr_b or b"").decode("utf-8", "replace")).strip()
+            )
 
-                # 1. Check if token file was created or updated with valid JSON content
-                if token_file.exists():
-                    try:
-                        st = token_file.stat()
-                        if st.st_size > 50 and (st.st_mtime > initial_mtime or initial_mtime == 0):
-                            try:
-                                token_data = json.loads(token_file.read_text(encoding="utf-8"))
-                                tok = token_data.get("token")
-                                if tok or "access_token" in token_data:
-                                    success = True
-                                    logger.info("Found newly saved oauth token file (%d bytes)", st.st_size)
-                                    break
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
+            token_valid = False
+            if token_file.exists():
+                try:
+                    raw_tok = token_file.read_text(encoding="utf-8")
+                    if len(raw_tok) > 50 and _is_valid_oauth_payload_dict(json.loads(raw_tok)):
+                        token_valid = True
+                except Exception:
+                    token_valid = False
 
-                # 2. Read output from PTY master
-                if self.auth_master is not None:
-                    try:
-                        r, _, _ = select.select([self.auth_master], [], [], 0.05)
-                        if r:
-                            chunk = os.read(self.auth_master, 4096).decode("latin1", "ignore")
-                            output_tail += chunk
-                            lowered = output_tail.lower()
-                            if any(w in lowered for w in ["logged in", "welcome", "authenticated"]):
-                                success = True
-                                logger.info("Detected success keyword in CLI output: %s", chunk[:100])
-                                break
-                            if any(w in lowered for w in ["invalid_grant", "invalid authorization code", "error:", "bad request"]):
-                                logger.warning("Detected error keyword in CLI output: %s", redact_sensitive_auth_output(output_tail[-200:]))
-                                break
-                    except Exception:
-                        pass
-
-                # 3. Check if proc exited
-                if self.auth_proc and self.auth_proc.returncode is not None:
-                    if self.auth_proc.returncode == 0:
-                        success = True
-                        break
-                    else:
-                        logger.warning("Auth process exited with rc=%s", self.auth_proc.returncode)
-                        if token_file.exists() and token_file.stat().st_size > 50:
-                            success = True
-                        break
-
-            if success:
+            if proc.returncode == 0 and token_valid:
                 await self._on_auth_success()
                 return True
+
+            sanitized_tail = redact_sensitive_auth_output(output_tail[-300:])
+            logger.error("agy login --no-browser failed (rc=%s, token_valid=%s): %s", proc.returncode, token_valid, sanitized_tail)
+            lowered_tail = output_tail.lower()
+            if "invalid_grant" in lowered_tail:
+                err_hint = "Google rejected the code (it may have expired or already been used). Please try again."
+            elif "bad request" in lowered_tail:
+                err_hint = "The authorization code format was invalid. Please paste the code again."
             else:
-                sanitized_tail = redact_sensitive_auth_output(output_tail[-300:])
-                logger.error("Authentication failed: token not saved. PTY output: %s", sanitized_tail)
                 err_hint = "Google rejected the authorization code (expired or already used). Please try again."
-                lowered_tail = output_tail.lower()
-                if "invalid_grant" in lowered_tail:
-                    err_hint = "Google rejected the code (it may have expired or already been used). Please try again."
-                elif "bad request" in lowered_tail:
-                    err_hint = "The authorization code format was invalid. Please paste the code again."
-                await self.broadcast({
-                    "type": "auth_failed",
-                    "error": err_hint,
-                })
-                self._pending_auth_prompt = None
-                self._pending_auth_attachments = []
-                self._cleanup_auth()
-                return False
+            await self.broadcast({
+                "type": "auth_failed",
+                "error": err_hint,
+            })
+            self._pending_auth_prompt = None
+            self._pending_auth_attachments = []
+            self._cleanup_auth()
+            return False
+        except asyncio.TimeoutError:
+            logger.error("agy login --no-browser timed out waiting for token exchange.")
+            self._pending_auth_prompt = None
+            self._pending_auth_attachments = []
+            await self.broadcast({
+                "type": "auth_failed",
+                "error": "Timed out exchanging authorization code with Google. Please try again.",
+            })
+            self._cleanup_auth()
+            return False
         except Exception as exc:
-            logger.exception("Error writing auth code to PTY: %s", exc)
+            logger.exception("Error communicating with agy login process: %s", exc)
             self._pending_auth_prompt = None
             self._pending_auth_attachments = []
             await self.broadcast({
@@ -10013,18 +10961,13 @@ class AgyProcessOrchestrator:
         standalone: bool = False,
     ) -> None:
         """
-        Interactively spawns `agy` in a pseudo-terminal (PTY) to generate the Google OAuth consent URL,
-        broadcasts it to the WebView / Chrome Custom Tabs, and awaits user authorization code submission.
-        Protected by asyncio.Lock (ARGON-V161-03) and 120s watchdog (ARGON-V161-02).
+        v1.10.0 Spec 02: Native `agy login --no-browser` flow over pipes (zero PTY/TUI scraping).
+        Isolates HOME + XDG_CONFIG_HOME in internal ext4 TMP_DIR during re-auth so existing
+        credentials stay intact if cancelled or failed.
         """
-        import fcntl
-        import pty
-        import select
-        import struct
-        import termios
+        import urllib.parse
 
         async with self._auth_lock:
-            # If an auth flow is already active with cached URL, re-broadcast it
             if self.is_authenticating:
                 if self.cached_auth_url and self.auth_proc and self.auth_proc.returncode is None:
                     logger.info("Auth already in progress with cached URL; re-broadcasting.")
@@ -10042,160 +10985,97 @@ class AgyProcessOrchestrator:
                     logger.info("Auth already in progress; awaiting URL.")
                     return
 
-            # Clean up any existing auth session
             self._cleanup_auth()
-
             self.auth_cid = conversation_id
             if original_prompt:
                 self._pending_auth_prompt = original_prompt
             if original_attachments:
                 self._pending_auth_attachments = original_attachments
 
-            logger.info("Initiating in-app Google OAuth consent flow...")
-
+            logger.info("Initiating native `agy login --no-browser` OAuth flow...")
             try:
-                master, slave = pty.openpty()
-                self.auth_master = master  # ARGON-V162-01: immediately track master descriptor
-
-                # Crucial: set terminal window size to 100 rows x 1000 cols to prevent agy from paging or wrapping URLs
-                try:
-                    winsize = struct.pack("HHHH", 100, 1000, 0, 0)
-                    fcntl.ioctl(slave, termios.TIOCSWINSZ, winsize)
-                    fcntl.ioctl(master, termios.TIOCSWINSZ, winsize)
-                except Exception:
-                    pass
-
-                env = _clean_glibc_env({"TERM": "xterm-256color"})
+                env = _clean_cli_subprocess_env({"TERM": "xterm-256color"})
                 real_token_file = GEMINI_DIR / "antigravity-oauth-token"
                 already_signed_in = is_oauth_token_valid()
                 self._auth_is_reauth = bool(already_signed_in and standalone and not conversation_id)
 
-                # Isolate HOME when re-authenticating or credentials already exist so `agy`
-                # presents Google OAuth sign-in instead of dropping directly into chat TUI,
-                # and existing credentials stay intact if cancelled.
                 if standalone or already_signed_in or real_token_file.exists():
-                    temp_home = tempfile.mkdtemp(prefix="agy_auth_")
+                    TMP_DIR.mkdir(parents=True, exist_ok=True)
+                    temp_home = tempfile.mkdtemp(prefix="agy_auth_", dir=str(TMP_DIR))
                     os.chmod(temp_home, 0o700)
                     temp_gemini_dir = Path(temp_home) / ".gemini" / "antigravity-cli"
                     temp_gemini_dir.mkdir(parents=True, exist_ok=True)
                     os.chmod(str(temp_gemini_dir), 0o700)
+                    temp_cfg_dir = Path(temp_home) / ".config"
+                    temp_cfg_dir.mkdir(parents=True, exist_ok=True)
+                    os.chmod(str(temp_cfg_dir), 0o700)
                     self._auth_temp_home = temp_home
                     self._auth_token_target = temp_gemini_dir / "antigravity-oauth-token"
                     env["HOME"] = temp_home
+                    env["XDG_CONFIG_HOME"] = str(temp_cfg_dir)
                 else:
                     self._auth_temp_home = None
                     self._auth_token_target = real_token_file
 
-                try:
-                    proc = await asyncio.create_subprocess_exec(
-                        os.environ.get("AGY_BIN", str(AGY_BIN)),
-                        stdin=slave,
-                        stdout=slave,
-                        stderr=slave,
-                        env=env,
-                        close_fds=True,
-                    )
-                finally:
-                    # ARGON-V162-01: always close slave in parent process immediately after spawn
-                    try:
-                        os.close(slave)
-                    except Exception:
-                        pass
-
-                # Wait for menu or onboarding screens to appear before selecting option 1
-                output = ""
-                start_wait = time.time()
-                color_scheme_handled = False
-                tos_handled = False
-                login_method_selected = False
+                proc = await asyncio.create_subprocess_exec(
+                    os.environ.get("AGY_BIN", str(AGY_BIN)),
+                    "login",
+                    "--no-browser",
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=env,
+                    close_fds=True,
+                )
+                self.auth_proc = proc
 
                 ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
                 oauth_url_re = re.compile(
                     r"(https://accounts\.google\.com/o/oauth2/auth\?[a-zA-Z0-9_\-\.%&=+~]+)"
                 )
 
-                while time.time() - start_wait < 14.0:
-                    if proc.returncode is not None:
-                        break
-                    await asyncio.sleep(0.15)
-                    r, _, _ = select.select([master], [], [], 0.1)
-                    if r:
-                        try:
-                            c = os.read(master, 1024).decode("latin1", "ignore")
-                            output += c
-                        except Exception:
-                            break
-
-                    clean_output = ansi_re.sub("", output)
-
-                    if not color_scheme_handled and ("Choose your color scheme" in clean_output or "color scheme:" in clean_output):
-                        await asyncio.sleep(0.2)
-                        try:
-                            os.write(master, b"\r\n")
-                            color_scheme_handled = True
-                        except Exception:
-                            pass
-
-                    if not tos_handled and ("Terms of Service" in clean_output or "[Done]" in clean_output):
-                        await asyncio.sleep(0.2)
-                        try:
-                            os.write(master, b"\t\t\r\n")
-                            tos_handled = True
-                        except Exception:
-                            pass
-
-                    if not login_method_selected and ("Select login method" in clean_output or "1. Google OAuth" in clean_output):
-                        await asyncio.sleep(0.25)
-                        try:
-                            os.write(master, b"\r\n")
-                            login_method_selected = True
-                            break
-                        except Exception:
-                            break
-
-                if proc.returncode is not None:
-                    raise RuntimeError(
-                        f"Antigravity CLI process terminated prematurely (exit code {proc.returncode}). Output: {redact_sensitive_auth_output(output.strip()) or 'None'}"
-                    )
-
-                auth_url = None
+                output = ""
+                auth_url: Optional[str] = None
                 start_time = time.time()
                 while time.time() - start_time < 15.0:
-                    if proc.returncode is not None:
+                    if proc.stdout is None:
                         break
-
+                    try:
+                        chunk = await asyncio.wait_for(proc.stdout.read(2048), timeout=0.5)
+                    except asyncio.TimeoutError:
+                        if proc.returncode is not None:
+                            break
+                        continue
+                    if not chunk:
+                        break
+                    output += chunk.decode("utf-8", "replace")
                     clean_output = ansi_re.sub("", output)
                     m = oauth_url_re.search(clean_output)
                     if m:
-                        auth_url = m.group(1)
-                        if re.search(r"&state=[a-zA-Z0-9_\-]{8,}", auth_url) or "authorization code" in clean_output.lower():
+                        candidate = m.group(1).strip()
+                        if re.search(r"&state=[a-zA-Z0-9_\-]{8,}", candidate) or "authorization code" in clean_output.lower():
+                            auth_url = candidate
                             break
 
-                    await asyncio.sleep(0.15)
-                    r, _, _ = select.select([master], [], [], 0.1)
-                    if r:
-                        try:
-                            chunk = os.read(master, 2048).decode("latin1", "ignore")
-                            output += chunk
-                            clean_output = ansi_re.sub("", output)
-                            m = oauth_url_re.search(clean_output)
-                            if m:
-                                auth_url = m.group(1)
-                                if re.search(r"&state=[a-zA-Z0-9_\-]{8,}", auth_url) or "authorization code" in clean_output.lower():
-                                    break
-                        except Exception:
-                            break
+                valid_url = False
+                if auth_url and not re.search(r"[\x00-\x1f\x7f\s]", auth_url):
+                    parsed = urllib.parse.urlparse(auth_url)
+                    if (
+                        parsed.scheme == "https"
+                        and parsed.hostname == "accounts.google.com"
+                        and parsed.path == "/o/oauth2/auth"
+                        and parsed.username is None
+                        and parsed.password is None
+                    ):
+                        valid_url = True
 
-                # ARGON-V161-04: strict URL validation
-                if auth_url and re.match(r"^https://accounts\.google\.com/o/oauth2/auth\?", auth_url):
+                if valid_url and auth_url:
                     self.is_authenticating = True
-                    self.auth_proc = proc
-                    self.auth_master = master
                     self.auth_turn_id = turn_id
                     self.auth_cid = conversation_id
                     self.cached_auth_url = auth_url
 
-                    logger.info("Captured OAuth URL: %s...", auth_url[:60])
+                    logger.info("Captured OAuth URL from agy login --no-browser: %s...", auth_url[:60])
                     await self.broadcast({"type": "auth_url", "url": auth_url})
                     await self.broadcast({"type": "open_external_url", "url": auth_url})
                     await self.broadcast(
@@ -10208,12 +11088,11 @@ class AgyProcessOrchestrator:
                         }
                     )
 
-                    # ARGON-V161-02: 120-second watchdog timer to avoid leaked PTY processes
                     async def _auth_watchdog():
                         try:
                             await asyncio.sleep(120.0)
                             if self.is_authenticating and self.auth_proc == proc:
-                                logger.warning("Auth session timed out after 120s watchdog. Terminating PTY.")
+                                logger.warning("Auth session timed out after 120s watchdog. Terminating login process.")
                                 await self.broadcast({
                                     "type": "auth_failed",
                                     "error": "Authentication timed out after 2 minutes. Please try again.",
@@ -10228,11 +11107,17 @@ class AgyProcessOrchestrator:
                         try:
                             rc = await proc.wait()
                             tok_path = self._auth_token_target or (GEMINI_DIR / "antigravity-oauth-token")
-                            has_new_token = bool(tok_path and tok_path.exists() and tok_path.stat().st_size > 50)
-                            if rc == 0 and self.is_authenticating and self.auth_proc == proc and has_new_token:
+                            has_valid_tok = False
+                            if tok_path and tok_path.exists():
+                                try:
+                                    raw_t = tok_path.read_text(encoding="utf-8")
+                                    has_valid_tok = len(raw_t) > 50 and _is_valid_oauth_payload_dict(json.loads(raw_t))
+                                except Exception:
+                                    has_valid_tok = False
+                            if rc == 0 and self.is_authenticating and self.auth_proc == proc and has_valid_tok:
                                 await self._on_auth_success()
                             elif self.is_authenticating and self.auth_proc == proc:
-                                logger.info("Auth process exited with rc=%s (has_new_token=%s)", rc, has_new_token)
+                                logger.info("agy login exited with rc=%s (has_valid_tok=%s)", rc, has_valid_tok)
                         except asyncio.CancelledError:
                             pass
                         except Exception as exc:
@@ -10240,16 +11125,17 @@ class AgyProcessOrchestrator:
 
                     self.auth_waiter_task = asyncio.create_task(_monitor_proc())
                 else:
-                    logger.error("Failed to capture valid OAuth URL from agy.")
-                    try:
-                        if proc.returncode is None:
-                            proc.terminate()
-                    except Exception:
-                        pass
-                    try:
-                        os.close(master)
-                    except Exception:
-                        pass
+                    stderr_tail = ""
+                    if proc.stderr and proc.returncode is not None:
+                        try:
+                            stderr_tail = (await asyncio.wait_for(proc.stderr.read(1024), timeout=1.0)).decode("utf-8", "replace")
+                        except Exception:
+                            pass
+                    logger.error(
+                        "Failed to capture valid OAuth URL from agy login --no-browser (rc=%s): %s",
+                        proc.returncode,
+                        redact_sensitive_auth_output((output + " " + stderr_tail)[-300:]),
+                    )
                     await self.broadcast({
                         "type": "auth_failed",
                         "error": "Could not automatically generate Google OAuth session. Please retry.",
@@ -10265,10 +11151,17 @@ class AgyProcessOrchestrator:
                 self._cleanup_auth()
 
     async def logout_google_account(self) -> dict[str, Any]:
-        """Logs out of the current Google account by wiping local & Keystore OAuth credentials and stopping the ACP daemon."""
+        """Logs out via `agy logout` (best-effort), wipes local & Keystore OAuth credentials, and stops ACP daemon."""
         global _last_synced_oauth_sha256, _last_oauth_hydrate_miss_ts
         async with self._auth_lock:
             self._cleanup_auth()
+            try:
+                rc, _out, err = await _run_agy_cli(["logout"], timeout=5.0)
+                if rc != 0:
+                    logger.debug("agy logout returned rc=%s: %s", rc, err.strip()[:120])
+            except Exception as exc:
+                logger.debug("agy logout best-effort call failed: %s", exc)
+
             token_file = GEMINI_DIR / "antigravity-oauth-token"
             try:
                 if token_file.exists():
@@ -10345,7 +11238,9 @@ class AgyProcessOrchestrator:
                     if not fut.done():
                         if "error" in msg:
                             err_obj = msg.get("error") or {}
-                            fut.set_exception(RuntimeError(err_obj.get("message", "ACP Error")))
+                            err_code = err_obj.get("code", -32000)
+                            err_msg = err_obj.get("message", "ACP Error")
+                            fut.set_exception(AcpRpcError(err_code, err_msg))
                         else:
                             fut.set_result(msg.get("result", {}))
                     continue
@@ -10429,17 +11324,25 @@ class AgyProcessOrchestrator:
                 else:
                     text_delta = str(update.get("text") or "")
 
+                msg_id = update.get("messageId")
+                clean_msg_id = msg_id.strip() if (isinstance(msg_id, str) and msg_id.strip()) else None
+                if clean_msg_id and ctx.active_snapshot:
+                    ctx.active_snapshot.message_id = clean_msg_id
+
                 if text_delta:
                     emitted = True
                     self._streamed_turn_ids.add(turn_id)
                     if ctx.active_snapshot:
                         ctx.active_snapshot.raw_markdown += text_delta
-                    await self.broadcast({
+                    tok_payload: dict[str, Any] = {
                         "type": "agent_token",
                         "conversation_id": ctx.conversation_id,
                         "turn_id": turn_id,
                         "delta": text_delta,
-                    })
+                    }
+                    if clean_msg_id:
+                        tok_payload["message_id"] = clean_msg_id
+                    await self.broadcast(tok_payload)
 
             elif su_type == "agent_thought_chunk":
                 content = update.get("content") or {}
@@ -10452,16 +11355,24 @@ class AgyProcessOrchestrator:
                 else:
                     thought_delta = str(update.get("text") or "")
 
+                msg_id = update.get("messageId")
+                clean_msg_id = msg_id.strip() if (isinstance(msg_id, str) and msg_id.strip()) else None
+                if clean_msg_id and ctx.active_snapshot and not ctx.active_snapshot.message_id:
+                    ctx.active_snapshot.message_id = clean_msg_id
+
                 if thought_delta:
                     emitted = True
                     if ctx.active_snapshot:
                         ctx.active_snapshot.raw_thoughts += thought_delta
-                    await self.broadcast({
+                    th_payload: dict[str, Any] = {
                         "type": "agent_thought",
                         "conversation_id": ctx.conversation_id,
                         "turn_id": turn_id,
                         "delta": thought_delta,
-                    })
+                    }
+                    if clean_msg_id:
+                        th_payload["message_id"] = clean_msg_id
+                    await self.broadcast(th_payload)
 
             elif su_type == "tool_call":
                 t_id = update.get("toolCallId") or f"tc-{uuid.uuid4().hex[:6]}"
@@ -10496,6 +11407,8 @@ class AgyProcessOrchestrator:
                     "tool_count": len(ctx.active_snapshot.tool_calls) if ctx.active_snapshot else 1,
                 })
 
+                if t_name in ("run_command", "schedule"):
+                    self._bg_watcher_wakeup.set()
                 if t_name == "manage_task" and "kill" in str(t_args.get("Action", "")).lower():
                     raw_tid = str(t_args.get("TaskId") or "").strip()
                     m_tid = re.search(r"task-\d+", raw_tid)
@@ -10569,8 +11482,35 @@ class AgyProcessOrchestrator:
                     "output": str(t_out)[:4000],
                 })
 
+            elif su_type == "usage_update":
+                used = int(update.get("used") or 0)
+                size = int(update.get("size") or 0)
+                u_meta = (update.get("_meta") or {}).get("antigravity") or {}
+                turn_usage = u_meta.get("turnUsage") if isinstance(u_meta, dict) else None
+                if isinstance(turn_usage, dict):
+                    if isinstance(turn_usage.get("inputTokens"), int):
+                        usage_summary["input_tokens"] = max(usage_summary["input_tokens"], turn_usage["inputTokens"])
+                    if isinstance(turn_usage.get("outputTokens"), int):
+                        usage_summary["output_tokens"] = max(usage_summary["output_tokens"], turn_usage["outputTokens"])
+                    if isinstance(turn_usage.get("thoughtTokens"), int):
+                        usage_summary["thinking_tokens"] = max(usage_summary["thinking_tokens"], turn_usage["thoughtTokens"])
+                ctx.context_used_tokens = used
+                if size > 0:
+                    ctx.context_limit_tokens = size
+                    ctx.context_used_pct = round(min(100.0, (used / size) * 100.0), 2)
+                await self.broadcast({
+                    "type": "context_usage",
+                    "conversation_id": ctx.conversation_id,
+                    "used_tokens": ctx.context_used_tokens,
+                    "limit_tokens": ctx.context_limit_tokens,
+                    "used_pct": ctx.context_used_pct,
+                })
+
             elif su_type == "available_commands_update":
                 cmds = update.get("availableCommands") or []
+                self._acp_available_commands = {
+                    str(c.get("name")) for c in cmds if isinstance(c, dict) and c.get("name")
+                }
                 await self.broadcast({
                     "type": "available_commands",
                     "commands": cmds,
@@ -11483,23 +12423,21 @@ class TerminalExecutionManager:
                         clean_cid = self.orchestrator._migrated_cids[clean_cid]
                     if clean_cid:
                         ctx = self.orchestrator.get_or_create_context(clean_cid)
-                        ctx.workspace = new_path_str
                         self.orchestrator.storage.update_conversation_workspace(clean_cid, new_path_str)
-                        if clean_cid in self.orchestrator._acp_sessions:
-                            try:
-                                await self.orchestrator.close_acp_session(clean_cid)
-                            except Exception:
-                                pass
-                        try:
-                            await self.orchestrator.sync_acp_cwd(new_path_str, current_cid=clean_cid)
-                        except Exception:
-                            pass
+                        if ctx.is_running:
+                            ctx.pending_workspace = new_path_str
+                        else:
+                            ctx.workspace = new_path_str
+                            ctx.pending_workspace = None
+                            if clean_cid in self.orchestrator._acp_sessions:
+                                try:
+                                    await self.orchestrator.close_acp_session(clean_cid)
+                                except Exception:
+                                    pass
                     else:
                         self.orchestrator.draft_context.workspace = new_path_str
-                        try:
-                            await self.orchestrator.sync_acp_cwd(new_path_str, current_cid="")
-                        except Exception:
-                            pass
+                        if self.orchestrator.acp_proc is None:
+                            self.orchestrator._desired_acp_cwd = new_path_str
                     self.orchestrator.config.workspace = new_path_str
                     branch = get_git_branch(new_path_str)
                     await self.broadcast({
@@ -11633,7 +12571,9 @@ class AgyWebServer:
                 save_app_settings({"last_active_cid": None})
         self.orchestrator.config.workspace = self.default_workspace
         self.discovered_models: list[dict[str, Any]] = []
-        self._cached_quotas: Optional[list[dict[str, str]]] = None
+        self._cached_quotas: Optional[list[dict[str, Any]]] = None
+        self._cached_quota_groups: list[dict[str, Any]] = []
+        self._quotas_available: bool = False
         self._quotas_cached_at: float = 0.0
         self._pending_questions: dict[str, dict[str, Any]] = {}
         self.ipc_sock_path: Path = GEMINI_DIR / "ask_question.sock"
@@ -11692,15 +12632,55 @@ class AgyWebServer:
                     continue
 
                 try:
-                    res = await run_storage_cleanup(mode="auto", active_cids=self._active_cleanup_cids())
+                    active_cids = self._active_cleanup_cids()
+                    res = await run_storage_cleanup(mode="auto", active_cids=active_cids)
                     logger.info(
                         "Automated storage cleanup completed: freed %.1f MB (build_skipped=%s)",
                         res.get("freed_mb", 0.0),
                         res.get("build_skipped", False),
                     )
-                    if res.get("freed_bytes", 0) > 0 and self.clients:
+                    cleaned_any = False
+                    ret_cfg = load_storage_retention_config()
+                    if ret_cfg.get("auto_compact") and not self.orchestrator.is_running:
+                        try:
+                            cmp_res = await run_conversations_compact(active_cids=active_cids)
+                            exp_res = await expire_old_precompact_backups(PRECOMPACT_BACKUP_MAX_AGE_DAYS)
+                            logger.info(
+                                "Automated idle compact=%s expired_backups=%d freed=%dB",
+                                cmp_res.get("success"),
+                                exp_res.get("expired_count", 0),
+                                exp_res.get("freed_bytes", 0),
+                            )
+                        except Exception as cmp_exc:
+                            logger.warning("Automated idle compaction error: %s", cmp_exc)
+                    auto_days = int(ret_cfg.get("auto_clean_days") or 0)
+                    if auto_days > 0 and not self.orchestrator.is_running:
+                        try:
+                            prev = await preview_conversations_clean(
+                                older_than=f"{auto_days}d",
+                                keep_recent=int(ret_cfg.get("keep_recent") or 50),
+                                active_cids=active_cids,
+                            )
+                            vetted_ids = [c["conversation_id"] for c in (prev.get("candidates") or [])]
+                            if prev.get("success") and vetted_ids:
+                                cl_res = await execute_conversations_clean(
+                                    vetted_ids,
+                                    active_cids=active_cids,
+                                    storage=self.storage,
+                                )
+                                cleaned_any = bool(cl_res.get("deleted_count", 0) > 0)
+                                logger.info("Automated guarded retention clean deleted %d conversation(s)", cl_res.get("deleted_count", 0))
+                        except Exception as cl_exc:
+                            logger.warning("Automated retention clean error: %s", cl_exc)
+                    if (res.get("freed_bytes", 0) > 0 or cleaned_any or ret_cfg.get("auto_compact")) and self.clients:
                         status = await get_storage_status()
                         await self.broadcast({"type": "storage_status_result", **status})
+                        if cleaned_any:
+                            await self.broadcast({
+                                "type": "session_list",
+                                "sessions": self.get_all_sessions(limit=100),
+                                "unread_sessions": list(self.orchestrator.unread_sessions),
+                            })
                 except Exception as exc:
                     logger.warning("Automated storage cleanup error: %s", exc)
 
@@ -12152,47 +13132,84 @@ class AgyWebServer:
             "models": self.discovered_models,
         })
 
-    async def get_subscription_quotas(self) -> list[dict[str, str]]:
+    async def get_subscription_quotas(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+        """Fetches structured account quotas via `agy usage --json` (zero headless `-p /usage` turns)."""
         now = time.time()
-        if self._cached_quotas and (now - self._quotas_cached_at) < 45.0:
+        if not force_refresh and self._cached_quotas is not None and (now - self._quotas_cached_at) < 45.0:
             return self._cached_quotas
 
         try:
-            proc = await asyncio.create_subprocess_exec(
-                os.environ.get("AGY_BIN", str(AGY_BIN)),
-                "-p",
-                "/usage",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=_clean_glibc_env(),
-            )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=8.0)
-            if proc.returncode != 0:
+            rc, stdout, _stderr = await _run_agy_cli(["usage", "--json"], timeout=10.0)
+            if rc != 0 or not stdout.strip():
+                self._quotas_available = False
+                self._cached_quotas = []
+                self._cached_quota_groups = []
+                self._quotas_cached_at = now
                 return []
 
-            quotas: list[dict[str, str]] = []
-            for line in stdout.decode("utf-8", "ignore").splitlines():
-                line = line.strip()
-                if not line:
+            payload = json.loads(stdout)
+            groups = (
+                ((payload.get("command") or {}).get("data") or {}).get("groups")
+                if isinstance(payload, dict)
+                else None
+            ) or []
+            quotas: list[dict[str, Any]] = []
+            norm_groups: list[dict[str, Any]] = []
+
+            for grp in groups:
+                if not isinstance(grp, dict):
                     continue
-                parts = [p.strip() for p in line.split("\t") if p.strip()]
-                if len(parts) >= 3:
-                    family = parts[0]
-                    period = parts[1]
-                    pct = parts[2]
-                    resets = parts[3] if len(parts) > 3 else ""
-                    quotas.append({
-                        "family": family,
-                        "period": period,
-                        "remaining": pct,
-                        "resets": resets,
+                g_name = str(grp.get("name") or "").strip()
+                g_desc = str(grp.get("description") or "").strip()
+                g_buckets: list[dict[str, Any]] = []
+                for b in (grp.get("buckets") or []):
+                    if not isinstance(b, dict):
+                        continue
+                    b_id = str(b.get("id") or "").strip()
+                    b_name = str(b.get("name") or "").strip()
+                    b_window = str(b.get("window") or "").strip()
+                    raw_frac = b.get("remaining_fraction")
+                    try:
+                        rem_frac = max(0.0, min(1.0, float(raw_frac))) if raw_frac is not None else 0.0
+                    except (TypeError, ValueError):
+                        rem_frac = 0.0
+                    rem_pct = int(round(rem_frac * 100))
+                    reset_time = str(b.get("reset_time") or "").strip()
+                    period_label = b_name or (f"{b_window} limit" if b_window else "Quota")
+                    entry: dict[str, Any] = {
+                        # Spec 02 structured fields
+                        "id": b_id,
+                        "group_name": g_name,
+                        "group_description": g_desc,
+                        "window": b_window,
+                        "name": b_name,
+                        "remaining_fraction": rem_frac,
+                        "remaining_pct": rem_pct,
+                        "reset_time": reset_time,
+                        "models_hint": g_desc,
+                        # Backwards-compatible legacy aliases
+                        "family": g_name,
+                        "period": period_label,
+                        "remaining": f"{rem_pct}%",
+                        "resets": reset_time,
+                    }
+                    quotas.append(entry)
+                    g_buckets.append(entry)
+                if g_buckets:
+                    norm_groups.append({
+                        "name": g_name,
+                        "description": g_desc,
+                        "buckets": g_buckets,
                     })
-            if quotas:
-                self._cached_quotas = quotas
-                self._quotas_cached_at = now
+
+            self._cached_quotas = quotas
+            self._cached_quota_groups = norm_groups
+            self._quotas_available = bool(quotas)
+            self._quotas_cached_at = now
             return quotas
         except Exception as exc:
-            logger.warning("Failed to query subscription quotas: %s", exc)
+            logger.debug("Failed to query `agy usage --json`: %s", exc)
+            self._quotas_available = False
             return self._cached_quotas or []
 
     async def broadcast(self, payload: dict[str, Any]) -> None:
@@ -13133,6 +14150,11 @@ class AgyWebServer:
                                     "messages": history,
                                     "is_running": ctx.is_running,
                                     "current_action": ctx.current_action,
+                                    "context_usage": {
+                                        "used_tokens": ctx.context_used_tokens,
+                                        "limit_tokens": ctx.context_limit_tokens,
+                                        "used_pct": ctx.context_used_pct,
+                                    },
                                     "active_turn": {
                                         "turn_id": ctx.active_snapshot.turn_id,
                                         "model": ctx.active_snapshot.model,
@@ -13251,33 +14273,30 @@ class AgyWebServer:
         cid: str = "",
         emit_system_card: bool = False,
     ) -> Optional[str]:
-        """Applies a workspace change consistently across session context, SQLite/proto stores,
-        ACP session eviction, ACP daemon cwd restart, and WebSocket broadcasts."""
+        """Applies a workspace change consistently across session context, summaries/settings,
+        per-session ACP eviction (zero daemon restart on agy >= 1.6.6), and WebSocket broadcasts."""
         clean_cid = str(cid).strip() if cid else ""
         if clean_cid in self.orchestrator._migrated_cids:
             clean_cid = self.orchestrator._migrated_cids[clean_cid]
 
         if clean_cid:
             ctx = self.orchestrator.get_or_create_context(clean_cid)
-            ctx.workspace = target_str
             self.storage.update_conversation_workspace(clean_cid, target_str)
-            if clean_cid in self.orchestrator._acp_sessions:
-                # Evict from daemon memory; next turn reloads from patched disk state
-                # and sync_acp_cwd() restarts the daemon in the new folder.
-                try:
-                    await self.orchestrator.close_acp_session(clean_cid)
-                except Exception as acp_err:
-                    logger.warning("Failed to evict ACP session %s: %s", clean_cid, acp_err)
-            try:
-                await self.orchestrator.sync_acp_cwd(target_str, current_cid=clean_cid)
-            except Exception as cwd_err:
-                logger.warning("ACP cwd sync failed: %s", cwd_err)
+            if ctx.is_running:
+                # Queue workspace switch for next turn without interrupting active run or siblings
+                ctx.pending_workspace = target_str
+            else:
+                ctx.workspace = target_str
+                ctx.pending_workspace = None
+                if clean_cid in self.orchestrator._acp_sessions:
+                    try:
+                        await self.orchestrator.close_acp_session(clean_cid)
+                    except Exception as acp_err:
+                        logger.warning("Failed to evict ACP session %s: %s", clean_cid, acp_err)
         else:
             self.orchestrator.draft_context.workspace = target_str
-            try:
-                await self.orchestrator.sync_acp_cwd(target_str, current_cid="")
-            except Exception as cwd_err:
-                logger.warning("ACP cwd sync failed: %s", cwd_err)
+            if self.orchestrator.acp_proc is None:
+                self.orchestrator._desired_acp_cwd = target_str
 
         self.orchestrator.config.workspace = target_str
         branch = get_git_branch(target_str)
@@ -13295,7 +14314,7 @@ class AgyWebServer:
                 "git_branch": branch,
             },
         })
-        sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
+        sessions = self.get_all_sessions(limit=100)
         await self.broadcast({"type": "session_list", "sessions": sessions})
         if emit_system_card:
             await self.broadcast({
@@ -13306,6 +14325,143 @@ class AgyWebServer:
                 "level": "info",
             })
         return branch
+
+    async def _perform_session_fork(
+        self,
+        orig_cid: str,
+        branch_name: Optional[str] = None,
+        message_id: Optional[str] = None,
+        websocket: Optional[ServerConnection] = None,
+    ) -> None:
+        """Unified branch/fork path using native ACP `session/fork` (with legacy fallback only when unsupported)."""
+        clean_orig = (orig_cid or "").strip()
+        clean_msg_id = (message_id or "").strip() or None
+        if not clean_orig:
+            return
+
+        orig_ctx = self.orchestrator._sessions.get(clean_orig)
+        def_model, def_mode, def_effort = self.orchestrator._global_defaults()
+        branch_model = orig_ctx.model if (orig_ctx and orig_ctx.model) else def_model
+        branch_mode = orig_ctx.mode if (orig_ctx and orig_ctx.mode) else def_mode
+        branch_effort = orig_ctx.effort if orig_ctx is not None else def_effort
+        orig_meta_ws = (load_app_settings().get("session_workspaces") or {}).get(clean_orig)
+        branch_ws = (
+            orig_meta_ws
+            if (orig_meta_ws and Path(orig_meta_ws).is_dir())
+            else (orig_ctx.workspace if (orig_ctx and orig_ctx.workspace) else self.default_workspace)
+        )
+
+        async def _send_err(title: str, md: str) -> None:
+            payload = {"type": "system_card", "title": title, "markdown": md, "level": "error"}
+            if websocket is not None:
+                await websocket.send(json.dumps(payload))
+            else:
+                await self.broadcast(payload)
+
+        try:
+            used_acp_fork = False
+            try:
+                await self.orchestrator.ensure_acp_daemon()
+            except Exception as daemon_err:
+                logger.warning("Could not ensure ACP daemon before fork: %s", daemon_err)
+
+            if self.orchestrator._acp_supports_fork:
+                new_session = await self.orchestrator.fork_acp_session(
+                    clean_orig,
+                    workspace=branch_ws,
+                    branch_name=branch_name,
+                    message_id=clean_msg_id,
+                )
+                used_acp_fork = True
+            elif clean_msg_id:
+                await _send_err(
+                    "Fork Error",
+                    "Per-turn forking requires an ACP engine that advertises `sessionCapabilities.fork` (agy >= 1.6.6).",
+                )
+                return
+            else:
+                logger.warning("ACP session/fork unavailable; falling back to legacy SQLite branch for %s", clean_orig[:8])
+                new_session = self.storage.branch_conversation(clean_orig, branch_name)
+
+            new_cid = new_session["conversation_id"]
+            if not used_acp_fork and orig_meta_ws and Path(orig_meta_ws).is_dir():
+                def _prop_ws(cur: dict[str, Any]) -> None:
+                    sw = dict(cur.get("session_workspaces") or {})
+                    sw[new_cid] = str(Path(orig_meta_ws).resolve())
+                    cur["session_workspaces"] = sw
+                update_app_settings(_prop_ws)
+
+            ctx = self.orchestrator.get_or_create_context(
+                new_cid,
+                workspace=new_session.get("workspace") or branch_ws,
+                model=branch_model,
+                mode=branch_mode,
+                effort=branch_effort,
+            )
+            save_persisted_session_config(new_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
+            self.orchestrator._pop_pending_task_completions(new_cid)
+            matching_timers = [k for k in self.orchestrator._pending_task_timers if cid_matches(k, new_cid)]
+            for k in matching_timers:
+                self.orchestrator._pending_task_timers.pop(k).cancel()
+            self.orchestrator.active_view_cid = new_cid
+
+            sessions = self.get_all_sessions(limit=100)
+            await self.broadcast({"type": "session_list", "sessions": sessions})
+            history = self.storage.load_transcript(new_cid)
+            meta = self.storage.get_conversation_meta(new_cid)
+            branch = get_git_branch(ctx.workspace)
+            branch_model_efforts = load_app_settings().get("model_efforts", {})
+            cfg_payload = {
+                "conversation_id": new_cid,
+                "model": ctx.model,
+                "mode": ctx.mode,
+                "effort": ctx.effort,
+                "model_efforts": branch_model_efforts,
+                "workspace": ctx.workspace,
+                "git_branch": branch,
+            }
+            await self.broadcast({
+                "type": "session_history",
+                "conversation_id": new_cid,
+                "title": meta["title"],
+                "meta": meta,
+                "workspace": ctx.workspace,
+                "git_branch": branch,
+                "messages": history,
+                "force_switch": True,
+                "context_usage": {
+                    "used_tokens": ctx.context_used_tokens,
+                    "limit_tokens": ctx.context_limit_tokens,
+                    "used_pct": ctx.context_used_pct,
+                },
+                "config": cfg_payload,
+            })
+            await self.broadcast({
+                "type": "config_updated",
+                "conversation_id": new_cid,
+                "force_switch": True,
+                "config": cfg_payload,
+            })
+            fork_label = "Conversation Forked" if clean_msg_id else "Conversation Branched"
+            await self.broadcast({
+                "type": "system_card",
+                "title": fork_label,
+                "markdown": f"Switched to **{meta['title']}** (`{new_cid[:8]}...`)."
+                + (f" Forked at `{clean_msg_id}`." if clean_msg_id else " You can now diverge this session independently."),
+                "level": "info",
+            })
+        except AcpRpcError as rpc_exc:
+            if rpc_exc.code == -32602:
+                await _send_err(
+                    "Fork Error",
+                    f"Cannot fork at message `{clean_msg_id or 'unknown'}`: {rpc_exc.message}. You can run a full-session `/branch` instead.",
+                )
+            else:
+                logger.exception("ACP session/fork error for %s", clean_orig)
+                await _send_err("Fork Error", f"ACP fork failed (`{rpc_exc.code}`): `{rpc_exc.message}`")
+        except Exception as exc:
+            logger.exception("Failed to fork/branch session %s", clean_orig)
+            await _send_err("Branch Failed", f"Could not branch session: `{exc}`")
 
     async def handle_client_message(
         self, websocket: ServerConnection, data: dict[str, Any]
@@ -13326,12 +14482,15 @@ class AgyWebServer:
             return
 
         if mtype == "get_account_status":
-            await websocket.send(json.dumps({"type": "account_status", **get_google_account_info()}))
+            info = await refresh_google_account_status()
+            await websocket.send(json.dumps({"type": "account_status", **info}))
             return
 
         if mtype == "logout_account":
             info = await self.orchestrator.logout_google_account()
             self._cached_quotas = []
+            self._cached_quota_groups = []
+            self._quotas_available = False
             self._quotas_cached_at = 0.0
             await self.broadcast({"type": "account_status", **info})
             await self.broadcast({"type": "auth_logged_out", "account": info})
@@ -14136,6 +15295,163 @@ class AgyWebServer:
                 }))
             return
 
+        if mtype == "get_conversations_disk_inventory":
+            try:
+                inv = await list_conversations_disk_inventory(active_cids=self._active_cleanup_cids())
+                await websocket.send(json.dumps({"type": "conversations_disk_inventory_result", **inv}))
+            except Exception as exc:
+                await websocket.send(json.dumps({
+                    "type": "conversations_disk_inventory_result",
+                    "success": False,
+                    "message": str(exc),
+                    "items": [],
+                }))
+            return
+
+        if mtype == "preview_conversations_compact":
+            try:
+                prev = await preview_conversations_compact()
+                await websocket.send(json.dumps({"type": "conversations_compact_preview", **prev}))
+            except Exception as exc:
+                await websocket.send(json.dumps({
+                    "type": "conversations_compact_preview",
+                    "success": False,
+                    "message": str(exc),
+                    "items": [],
+                }))
+            return
+
+        if mtype == "run_conversations_compact":
+            if self.orchestrator.is_running:
+                await websocket.send(json.dumps({
+                    "type": "conversations_compact_result",
+                    "success": False,
+                    "action": "compact",
+                    "message": "An agent turn is currently running. Wait for it to finish before compacting.",
+                }))
+                return
+            try:
+                res = await run_conversations_compact(active_cids=self._active_cleanup_cids())
+                await self.broadcast({"type": "conversations_compact_result", **res})
+                st = await get_storage_status()
+                await self.broadcast({"type": "storage_status_result", **st})
+            except Exception as exc:
+                await websocket.send(json.dumps({
+                    "type": "conversations_compact_result",
+                    "success": False,
+                    "action": "compact",
+                    "message": str(exc),
+                }))
+            return
+
+        if mtype == "undo_conversation_compact":
+            target_cid = str(data.get("conversation_id") or "").strip()
+            try:
+                res = await undo_conversation_compact(target_cid, active_cids=self._active_cleanup_cids())
+                await self.broadcast({"type": "conversations_compact_result", **res})
+                st = await get_storage_status()
+                await self.broadcast({"type": "storage_status_result", **st})
+            except Exception as exc:
+                await websocket.send(json.dumps({
+                    "type": "conversations_compact_result",
+                    "success": False,
+                    "action": "undo",
+                    "message": str(exc),
+                }))
+            return
+
+        if mtype == "delete_compact_backups":
+            raw_ids = data.get("conversation_ids")
+            target_ids = raw_ids if isinstance(raw_ids, list) else None
+            try:
+                res = await delete_compact_backups(target_ids)
+                await self.broadcast({"type": "conversations_compact_result", **res})
+                st = await get_storage_status()
+                await self.broadcast({"type": "storage_status_result", **st})
+            except Exception as exc:
+                await websocket.send(json.dumps({
+                    "type": "conversations_compact_result",
+                    "success": False,
+                    "action": "delete_backups",
+                    "message": str(exc),
+                }))
+            return
+
+        if mtype == "set_storage_retention":
+            try:
+                patch: dict[str, Any] = {}
+                if "auto_compact" in data:
+                    patch["auto_compact"] = bool(data.get("auto_compact"))
+                if "auto_clean_days" in data:
+                    patch["auto_clean_days"] = data.get("auto_clean_days")
+                if "keep_recent" in data:
+                    patch["keep_recent"] = data.get("keep_recent")
+                save_storage_retention_config(patch)
+                st = await get_storage_status()
+                await self.broadcast({"type": "storage_status_result", **st})
+            except Exception as exc:
+                await websocket.send(json.dumps({
+                    "type": "storage_cleanup_result",
+                    "success": False,
+                    "message": str(exc),
+                }))
+            return
+
+        if mtype == "preview_conversations_clean":
+            try:
+                prev = await preview_conversations_clean(
+                    older_than=str(data.get("older_than") or "30d"),
+                    keep_recent=int(data.get("keep_recent") or 0),
+                    min_size=str(data.get("min_size") or ""),
+                    hidden_only=bool(data.get("hidden_only", False)),
+                    agent_filter=str(data.get("agent_filter") or ""),
+                    active_cids=self._active_cleanup_cids(),
+                )
+                await websocket.send(json.dumps({"type": "conversations_clean_preview", **prev}))
+            except Exception as exc:
+                await websocket.send(json.dumps({
+                    "type": "conversations_clean_preview",
+                    "success": False,
+                    "message": str(exc),
+                    "candidates": [],
+                    "excluded": [],
+                }))
+            return
+
+        if mtype == "execute_conversations_clean":
+            raw_ids = data.get("conversation_ids")
+            if not isinstance(raw_ids, list) or not raw_ids:
+                await websocket.send(json.dumps({
+                    "type": "conversations_clean_result",
+                    "success": False,
+                    "deleted_count": 0,
+                    "message": "Preview conversations first and provide explicit vetted IDs.",
+                }))
+                return
+            try:
+                res = await execute_conversations_clean(
+                    raw_ids,
+                    active_cids=self._active_cleanup_cids(),
+                    storage=self.storage,
+                )
+                await self.broadcast({"type": "conversations_clean_result", **res})
+                st = await get_storage_status()
+                await self.broadcast({"type": "storage_status_result", **st})
+                if res.get("deleted_count", 0) > 0:
+                    await self.broadcast({
+                        "type": "session_list",
+                        "sessions": self.get_all_sessions(limit=100),
+                        "unread_sessions": list(self.orchestrator.unread_sessions),
+                    })
+            except Exception as exc:
+                await websocket.send(json.dumps({
+                    "type": "conversations_clean_result",
+                    "success": False,
+                    "deleted_count": 0,
+                    "message": str(exc),
+                }))
+            return
+
         # Updates Check
         if mtype == "check_for_updates":
             try:
@@ -14394,9 +15710,23 @@ class AgyWebServer:
             if data.get("workspace"):
                 target_ws = Path(os.path.expanduser(str(data["workspace"]))).resolve()
                 if target_ws.is_dir():
-                    ctx.workspace = str(target_ws)
-                    if not is_existing_cid:
-                        self.orchestrator.config.workspace = str(target_ws)
+                    target_ws_str = str(target_ws)
+                    if is_existing_cid and target_ws_str != ctx.workspace:
+                        self.storage.update_conversation_workspace(cid, target_ws_str)
+                        if ctx.is_running:
+                            ctx.pending_workspace = target_ws_str
+                        else:
+                            ctx.workspace = target_ws_str
+                            ctx.pending_workspace = None
+                            if cid in self.orchestrator._acp_sessions:
+                                try:
+                                    await self.orchestrator.close_acp_session(cid)
+                                except Exception:
+                                    pass
+                    else:
+                        ctx.workspace = target_ws_str
+                        if not is_existing_cid:
+                            self.orchestrator.config.workspace = target_ws_str
             update_globals = (not is_existing_cid) or (self.orchestrator.default_model is None)
             settings_patch: dict[str, Any] = {}
             model_changed = False
@@ -14604,6 +15934,11 @@ class AgyWebServer:
                     "is_running": ctx.is_running,
                     "current_action": ctx.current_action,
                     "force_refresh": bool(data.get("force_refresh")),
+                    "context_usage": {
+                        "used_tokens": ctx.context_used_tokens,
+                        "limit_tokens": ctx.context_limit_tokens,
+                        "used_pct": ctx.context_used_pct,
+                    },
                     "active_turn": {
                         "turn_id": ctx.active_snapshot.turn_id,
                         "model": ctx.active_snapshot.model,
@@ -14801,98 +16136,17 @@ class AgyWebServer:
                     }))
             return
 
-        if mtype == "branch_session":
+        if mtype in ("branch_session", "fork_conversation"):
             orig_cid = str(data.get("conversation_id") or self.orchestrator.config.conversation_id or "").strip()
-            branch_name = str(data.get("name") or "").strip() or None
+            branch_name = str(data.get("title") or data.get("name") or "").strip() or None
+            message_id = str(data.get("message_id") or "").strip() or None
             if orig_cid:
-                try:
-                    new_session = self.storage.branch_conversation(orig_cid, branch_name)
-                    new_cid = new_session["conversation_id"]
-
-                    orig_ctx = self.orchestrator._sessions.get(orig_cid)
-                    def_model, def_mode, def_effort = self.orchestrator._global_defaults()
-                    branch_model = orig_ctx.model if (orig_ctx and orig_ctx.model) else def_model
-                    branch_mode = orig_ctx.mode if (orig_ctx and orig_ctx.mode) else def_mode
-                    branch_effort = orig_ctx.effort if orig_ctx is not None else def_effort
-                    branch_ws = orig_ctx.workspace if (orig_ctx and orig_ctx.workspace) else self.default_workspace
-
-                    ctx = self.orchestrator.get_or_create_context(
-                        new_cid,
-                        workspace=branch_ws,
-                        model=branch_model,
-                        mode=branch_mode,
-                        effort=branch_effort,
-                    )
-                    save_persisted_session_config(new_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
-                    # Clear any task completion queues and feedback timers for the new branch
-                    self.orchestrator._pop_pending_task_completions(new_cid)
-                    matching_timers = [k for k in self.orchestrator._pending_task_timers if cid_matches(k, new_cid)]
-                    for k in matching_timers:
-                        self.orchestrator._pending_task_timers.pop(k).cancel()
-                    self.orchestrator.active_view_cid = new_cid
-                    sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
-                    await self.broadcast({"type": "session_list", "sessions": sessions})
-                    history = self.storage.load_transcript(new_cid)
-                    meta = self.storage.get_conversation_meta(new_cid)
-                    branch = get_git_branch(ctx.workspace)
-                    branch_model_efforts = load_app_settings().get("model_efforts", {})
-                    await self.broadcast(
-                        {
-                            "type": "session_history",
-                            "conversation_id": new_cid,
-                            "title": meta["title"],
-                            "meta": meta,
-                            "workspace": ctx.workspace,
-                            "git_branch": branch,
-                            "messages": history,
-                            "force_switch": True,
-                            "config": {
-                                "conversation_id": new_cid,
-                                "model": ctx.model,
-                                "mode": ctx.mode,
-                                "effort": ctx.effort,
-                                "model_efforts": branch_model_efforts,
-                                "workspace": ctx.workspace,
-                                "git_branch": branch,
-                            },
-                        }
-                    )
-                    await self.broadcast(
-                        {
-                            "type": "config_updated",
-                            "conversation_id": new_cid,
-                            "force_switch": True,
-                            "config": {
-                                "conversation_id": new_cid,
-                                "model": ctx.model,
-                                "mode": ctx.mode,
-                                "effort": ctx.effort,
-                                "model_efforts": branch_model_efforts,
-                                "workspace": ctx.workspace,
-                                "git_branch": branch,
-                            },
-                        }
-                    )
-                    await self.broadcast(
-                        {
-                            "type": "system_card",
-                            "title": "Conversation Branched",
-                            "markdown": f"Branched to **{meta['title']}** (`{new_cid[:8]}...`). You can now diverge this session independently.",
-                            "level": "info",
-                        }
-                    )
-                except Exception as exc:
-                    logger.exception("Failed to branch session %s", orig_cid)
-                    await websocket.send(
-                        json.dumps(
-                            {
-                                "type": "system_card",
-                                "title": "Branch Failed",
-                                "markdown": f"Could not branch session: `{exc}`",
-                                "level": "error",
-                            }
-                        )
-                    )
+                await self._perform_session_fork(
+                    orig_cid,
+                    branch_name=branch_name,
+                    message_id=message_id,
+                    websocket=websocket,
+                )
             return
 
         if mtype == "rewind_session":
@@ -15028,9 +16282,21 @@ class AgyWebServer:
             if data.get("workspace"):
                 target = Path(os.path.expanduser(str(data["workspace"]))).resolve()
                 if target.is_dir():
-                    target_ctx.workspace = str(target)
+                    target_str = str(target)
                     if target_cid:
-                        self.storage.update_conversation_workspace(target_cid, str(target))
+                        self.storage.update_conversation_workspace(target_cid, target_str)
+                        if target_ctx.is_running:
+                            target_ctx.pending_workspace = target_str
+                        else:
+                            target_ctx.workspace = target_str
+                            target_ctx.pending_workspace = None
+                            if target_cid in self.orchestrator._acp_sessions:
+                                try:
+                                    await self.orchestrator.close_acp_session(target_cid)
+                                except Exception:
+                                    pass
+                    else:
+                        target_ctx.workspace = target_str
             if settings_patch or effort_cleared or effort_set_val or target_cid:
                 def _mut_cfg(cur: dict[str, Any]) -> None:
                     cur.update(settings_patch)
@@ -15378,92 +16644,7 @@ class AgyWebServer:
                 return True
 
             branch_name = arg.strip() if arg.strip() else None
-            try:
-                new_session = self.storage.branch_conversation(orig_cid, branch_name)
-                new_cid = new_session["conversation_id"]
-
-                orig_ctx = self.orchestrator._sessions.get(orig_cid)
-                def_model, def_mode, def_effort = self.orchestrator._global_defaults()
-                branch_model = orig_ctx.model if (orig_ctx and orig_ctx.model) else def_model
-                branch_mode = orig_ctx.mode if (orig_ctx and orig_ctx.mode) else def_mode
-                branch_effort = orig_ctx.effort if orig_ctx is not None else def_effort
-                branch_ws = orig_ctx.workspace if (orig_ctx and orig_ctx.workspace) else self.default_workspace
-
-                ctx = self.orchestrator.get_or_create_context(
-                    new_cid,
-                    workspace=branch_ws,
-                    model=branch_model,
-                    mode=branch_mode,
-                    effort=branch_effort,
-                )
-                save_persisted_session_config(new_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
-                # Clear any task completion queues and feedback timers for the new branch
-                self.orchestrator._pop_pending_task_completions(new_cid)
-                matching_timers = [k for k in self.orchestrator._pending_task_timers if cid_matches(k, new_cid)]
-                for k in matching_timers:
-                    self.orchestrator._pending_task_timers.pop(k).cancel()
-                self.orchestrator.active_view_cid = new_cid
-                sessions = self.storage.list_conversations(limit=100, active_cids=set(self.orchestrator._sessions.keys()))
-                await self.broadcast({"type": "session_list", "sessions": sessions})
-                history = self.storage.load_transcript(new_cid)
-                meta = self.storage.get_conversation_meta(new_cid)
-                branch = get_git_branch(ctx.workspace)
-                branch_model_efforts = load_app_settings().get("model_efforts", {})
-                await self.broadcast(
-                    {
-                        "type": "session_history",
-                        "conversation_id": new_cid,
-                        "title": meta["title"],
-                        "meta": meta,
-                        "workspace": ctx.workspace,
-                        "git_branch": branch,
-                        "messages": history,
-                        "force_switch": True,
-                        "config": {
-                            "conversation_id": new_cid,
-                            "model": ctx.model,
-                            "mode": ctx.mode,
-                            "effort": ctx.effort,
-                            "model_efforts": branch_model_efforts,
-                            "workspace": ctx.workspace,
-                            "git_branch": branch,
-                        },
-                    }
-                )
-                await self.broadcast(
-                    {
-                        "type": "config_updated",
-                        "conversation_id": new_cid,
-                        "force_switch": True,
-                        "config": {
-                            "conversation_id": new_cid,
-                            "model": ctx.model,
-                            "mode": ctx.mode,
-                            "effort": ctx.effort,
-                            "model_efforts": branch_model_efforts,
-                            "workspace": ctx.workspace,
-                            "git_branch": branch,
-                        },
-                    }
-                )
-                await self.broadcast(
-                    {
-                        "type": "system_card",
-                        "title": "Conversation Branched",
-                        "markdown": f"Branched to **{meta['title']}** (`{new_cid[:8]}...`). You can now diverge this session independently.",
-                        "level": "info",
-                    }
-                )
-            except Exception as exc:
-                logger.exception("Failed to branch conversation %s", orig_cid)
-                await self.broadcast(
-                    {
-                        "type": "system_card",
-                        "title": "Branch Error",
-                        "markdown": f"Failed to branch conversation: `{exc}`",
-                        "level": "warning",
-                    }
-                )
+            await self._perform_session_fork(orig_cid, branch_name=branch_name)
             return True
 
         if cmd in ("/models", "/model"):
@@ -15708,53 +16889,68 @@ class AgyWebServer:
                 "detail": "Querying subscription quotas & context...",
             })
             try:
-                # 1. Context Window breakdown
+                # 1. Fast native ACP `/usage` when running in an idle active session (zero subprocess spawn)
+                if cmd == "/usage" and _is_valid_session_cid(cfg.conversation_id) and not cfg.turn_lock.locked() and not cfg.is_running:
+                    acp_md = await self.orchestrator.execute_acp_slash_usage(cfg)
+                    if acp_md:
+                        await self.broadcast({
+                            "type": "system_card",
+                            "title": "Subscription Quotas & Context",
+                            "markdown": acp_md,
+                            "level": "info",
+                        })
+                        return True
+
+                # 2. Context Window breakdown (prefer live ACP usage_update over cold transcript scan)
                 cid = cfg.conversation_id
                 latest_input = 0
                 latest_cached = 0
-
-                if cid:
-                    transcript_path = (
-                        BRAIN_DIR
-                        / cid
-                        / ".system_generated"
-                        / "logs"
-                        / "transcript.jsonl"
-                    )
-                    if transcript_path.exists():
-                        try:
-                            with transcript_path.open("r", encoding="utf-8", errors="replace") as f:
-                                for raw_line in f:
-                                    line = raw_line.strip()
-                                    if not line:
-                                        continue
-                                    try:
-                                        ev = json.loads(line)
-                                    except json.JSONDecodeError:
-                                        continue
-                                    if ev.get("type") in ("PLANNER_RESPONSE", "ASSISTANT", "MODEL"):
-                                        if "input_tokens" in ev:
-                                            latest_input = ev["input_tokens"]
-                                        if "cache_read_tokens" in ev:
-                                            latest_cached = ev["cache_read_tokens"]
-                                        elif isinstance(ev.get("usage"), dict):
-                                            latest_input = ev["usage"].get("input_tokens", latest_input)
-                                            latest_cached = ev["usage"].get("cache_read_tokens", latest_cached)
-                        except Exception as exc:
-                            logger.warning("Error reading transcript for /usage: %s", exc)
-
-                clean_model = re.sub(r"-(low|medium|high|xhigh|max)$", "", cfg.model, flags=re.IGNORECASE)
-                if "gemini" in clean_model or "argon" in clean_model:
-                    limit = 1_000_000
-                elif "claude" in clean_model:
-                    limit = 200_000
-                elif "gpt" in clean_model or "oss" in clean_model:
-                    limit = 128_000
+                if cfg.context_limit_tokens > 0:
+                    limit = cfg.context_limit_tokens
+                    active_context = cfg.context_used_tokens
                 else:
-                    limit = 1_000_000
-                active_context = latest_input + latest_cached
-                if active_context == 0 and cfg.total_input_tokens > 0:
-                    active_context = cfg.total_input_tokens
+                    if cid:
+                        transcript_path = (
+                            BRAIN_DIR
+                            / cid
+                            / ".system_generated"
+                            / "logs"
+                            / "transcript.jsonl"
+                        )
+                        if transcript_path.exists():
+                            try:
+                                with transcript_path.open("r", encoding="utf-8", errors="replace") as f:
+                                    for raw_line in f:
+                                        line = raw_line.strip()
+                                        if not line:
+                                            continue
+                                        try:
+                                            ev = json.loads(line)
+                                        except json.JSONDecodeError:
+                                            continue
+                                        if ev.get("type") in ("PLANNER_RESPONSE", "ASSISTANT", "MODEL"):
+                                            if "input_tokens" in ev:
+                                                latest_input = ev["input_tokens"]
+                                            if "cache_read_tokens" in ev:
+                                                latest_cached = ev["cache_read_tokens"]
+                                            elif isinstance(ev.get("usage"), dict):
+                                                latest_input = ev["usage"].get("input_tokens", latest_input)
+                                                latest_cached = ev["usage"].get("cache_read_tokens", latest_cached)
+                            except Exception as exc:
+                                logger.warning("Error reading transcript for /usage: %s", exc)
+
+                    clean_model = re.sub(r"-(low|medium|high|xhigh|max)$", "", cfg.model, flags=re.IGNORECASE)
+                    if "gemini" in clean_model or "argon" in clean_model:
+                        limit = 1_000_000
+                    elif "claude" in clean_model:
+                        limit = 200_000
+                    elif "gpt" in clean_model or "oss" in clean_model:
+                        limit = 128_000
+                    else:
+                        limit = 1_000_000
+                    active_context = latest_input + latest_cached
+                    if active_context == 0 and cfg.total_input_tokens > 0:
+                        active_context = cfg.total_input_tokens
 
                 pct = min(100.0, (active_context / limit) * 100) if limit > 0 else 0.0
                 pct_remaining = max(0.0, 100.0 - pct)
@@ -15762,7 +16958,7 @@ class AgyWebServer:
                 filled = int(round(pct / 5))
                 bar = "█" * filled + "░" * (20 - filled)
 
-                # 2. Subscription Quotas from CLI
+                # 3. Structured Subscription Quotas from `agy usage --json`
                 quotas = await self.get_subscription_quotas()
 
                 lines = [
@@ -15770,12 +16966,10 @@ class AgyWebServer:
                     "",
                     f"`[{bar}]` **`{pct:.1f}%`** used (`{active_context:,}` / `{limit:,}` tokens) — **`{pct_remaining:.1f}%`** free",
                     "",
-                    "| Context Metric | Value |",
-                    "| :--- | :--- |",
-                    f"| **Active Model** | `{cfg.model}` |",
-                    f"| **Window Limit** | `{limit:,}` tokens |",
-                    f"| **Active Context** | `{active_context:,}` tokens (`{pct:.1f}%`) |",
-                    f"| **Remaining Space** | `{remaining_tokens:,}` tokens (`{pct_remaining:.1f}%`) |",
+                    f"- **Active Model:** `{cfg.model}`",
+                    f"- **Window Limit:** `{limit:,}` tokens",
+                    f"- **Active Context:** `{active_context:,}` tokens (`{pct:.1f}%`)",
+                    f"- **Remaining Space:** `{remaining_tokens:,}` tokens (`{pct_remaining:.1f}%`)",
                     "",
                     "---",
                     "",
@@ -15784,13 +16978,12 @@ class AgyWebServer:
                 ]
 
                 if quotas:
-                    lines.append("| Model Family | Limit Period | Remaining Quota | Resets At |")
-                    lines.append("| :--- | :--- | :--- | :--- |")
                     for q in quotas:
-                        resets = q["resets"]
-                        if "T" in resets:
-                            resets = resets.replace("T", " ").replace("Z", " UTC")
-                        lines.append(f"| **{q['family']}** | {q['period']} | **`{q['remaining']}`** remaining | {resets} |")
+                        g_name = q.get("group_name") or q.get("family") or "Quota"
+                        q_name = q.get("name") or q.get("period") or q.get("window") or "Limit"
+                        rem_str = f"{q['remaining_pct']}%" if "remaining_pct" in q else str(q.get("remaining") or "—")
+                        reset_label = _format_quota_reset(str(q.get("reset_time") or q.get("resets") or ""))
+                        lines.append(f"- **{g_name}** · {q_name}: **`{rem_str}`** remaining — {reset_label}")
                 else:
                     lines.append("*Quota telemetry unavailable. Sign in with Google (`/login`) to view account quotas.*")
 
@@ -15800,12 +16993,10 @@ class AgyWebServer:
                     "",
                     "### Current Session Activity",
                     "",
-                    "| Activity Metric | Count |",
-                    "| :--- | :--- |",
-                    f"| **Completed Turns** | `{cfg.turn_count}` |",
-                    f"| **Cumulative Input Tokens** | `{cfg.total_input_tokens:,}` |",
-                    f"| **Cumulative Output Tokens** | `{cfg.total_output_tokens:,}` |",
-                    f"| **Cumulative Thinking Tokens** | `{cfg.total_thinking_tokens:,}` |",
+                    f"- **Completed Turns:** `{cfg.turn_count}`",
+                    f"- **Cumulative Input Tokens:** `{cfg.total_input_tokens:,}`",
+                    f"- **Cumulative Output Tokens:** `{cfg.total_output_tokens:,}`",
+                    f"- **Cumulative Thinking Tokens:** `{cfg.total_thinking_tokens:,}`",
                 ])
 
                 md = "\n".join(lines)
@@ -15829,50 +17020,54 @@ class AgyWebServer:
                 msg_count = 0
                 turn_count = 0
 
-                if cid:
-                    transcript_path = (
-                        BRAIN_DIR
-                        / cid
-                        / ".system_generated"
-                        / "logs"
-                        / "transcript.jsonl"
-                    )
-                    if transcript_path.exists():
-                        try:
-                            with transcript_path.open("r", encoding="utf-8", errors="replace") as f:
-                                for raw_line in f:
-                                    line = raw_line.strip()
-                                    if not line:
-                                        continue
-                                    try:
-                                        ev = json.loads(line)
-                                    except json.JSONDecodeError:
-                                        continue
-                                    msg_count += 1
-                                    if ev.get("type") in ("PLANNER_RESPONSE", "ASSISTANT", "MODEL"):
-                                        turn_count += 1
-                                        if "input_tokens" in ev:
-                                            latest_input = ev["input_tokens"]
-                                        if "cache_read_tokens" in ev:
-                                            latest_cached = ev["cache_read_tokens"]
-                                        elif isinstance(ev.get("usage"), dict):
-                                            latest_input = ev["usage"].get("input_tokens", latest_input)
-                                            latest_cached = ev["usage"].get("cache_read_tokens", latest_cached)
-                        except Exception as exc:
-                            logger.warning("Error reading transcript for /context: %s", exc)
-
-                clean_model = re.sub(r"-(low|medium|high|xhigh|max)$", "", cfg.model, flags=re.IGNORECASE)
-                if "gemini" in clean_model or "argon" in clean_model:
-                    limit = 1_000_000
-                elif "claude" in clean_model:
-                    limit = 200_000
-                elif "gpt" in clean_model or "oss" in clean_model:
-                    limit = 128_000
+                if cfg.context_limit_tokens > 0:
+                    limit = cfg.context_limit_tokens
+                    active_context = cfg.context_used_tokens
                 else:
-                    limit = 1_000_000
-                active_context = latest_input + latest_cached
-                if active_context == 0 and cfg.total_input_tokens > 0:
-                    active_context = cfg.total_input_tokens
+                    if cid:
+                        transcript_path = (
+                            BRAIN_DIR
+                            / cid
+                            / ".system_generated"
+                            / "logs"
+                            / "transcript.jsonl"
+                        )
+                        if transcript_path.exists():
+                            try:
+                                with transcript_path.open("r", encoding="utf-8", errors="replace") as f:
+                                    for raw_line in f:
+                                        line = raw_line.strip()
+                                        if not line:
+                                            continue
+                                        try:
+                                            ev = json.loads(line)
+                                        except json.JSONDecodeError:
+                                            continue
+                                        msg_count += 1
+                                        if ev.get("type") in ("PLANNER_RESPONSE", "ASSISTANT", "MODEL"):
+                                            turn_count += 1
+                                            if "input_tokens" in ev:
+                                                latest_input = ev["input_tokens"]
+                                            if "cache_read_tokens" in ev:
+                                                latest_cached = ev["cache_read_tokens"]
+                                            elif isinstance(ev.get("usage"), dict):
+                                                latest_input = ev["usage"].get("input_tokens", latest_input)
+                                                latest_cached = ev["usage"].get("cache_read_tokens", latest_cached)
+                            except Exception as exc:
+                                logger.warning("Error reading transcript for /context: %s", exc)
+
+                    clean_model = re.sub(r"-(low|medium|high|xhigh|max)$", "", cfg.model, flags=re.IGNORECASE)
+                    if "gemini" in clean_model or "argon" in clean_model:
+                        limit = 1_000_000
+                    elif "claude" in clean_model:
+                        limit = 200_000
+                    elif "gpt" in clean_model or "oss" in clean_model:
+                        limit = 128_000
+                    else:
+                        limit = 1_000_000
+                    active_context = latest_input + latest_cached
+                    if active_context == 0 and cfg.total_input_tokens > 0:
+                        active_context = cfg.total_input_tokens
 
                 pct = min(100.0, (active_context / limit) * 100) if limit > 0 else 0.0
                 remaining = max(0, limit - active_context)
@@ -15880,22 +17075,19 @@ class AgyWebServer:
                 filled = int(round(pct / 5))
                 bar = "█" * filled + "░" * (20 - filled)
 
+                source_label = "Live ACP Telemetry" if cfg.context_limit_tokens > 0 else "Transcript Fallback"
                 md = (
                     f"### Context Window & Token Breakdown\n\n"
-                    f"| Context Parameter | Count / Value | Details |\n"
-                    f"| :--- | :--- | :--- |\n"
-                    f"| **Active Model** | `{cfg.model}` | Window limit: `{limit:,}` tokens |\n"
-                    f"| **Context Window Limit** | **`{limit:,}`** tokens | Maximum supported capacity |\n"
-                    f"| **Current Active Context** | **`{active_context:,}`** tokens | **`{pct:.2f}%`** used |\n"
-                    f"| **Context Remaining** | `{remaining:,}` tokens | `{(100 - pct):.2f}%` capacity free |\n"
-                    f"| **Prompt Cache Tokens** | `{latest_cached:,}` tokens | Reused from prompt cache |\n"
-                    f"| **New Input Tokens** | `{latest_input:,}` tokens | Fresh prompt & delta input |\n"
-                    f"| **Total Session Output** | `{cfg.total_output_tokens:,}` tokens | Cumulative response tokens |\n"
-                    f"| **Total Thinking Tokens** | `{cfg.total_thinking_tokens:,}` tokens | Extended reasoning trace |\n"
-                    f"| **Conversation History** | `{msg_count:,}` steps | `{turn_count or cfg.turn_count}` turns recorded |\n"
-                    f"| **Active Workspace** | `{cfg.workspace}` | Local root directory |\n\n"
-                    f"**Context Utilization:**\n"
                     f"`[{bar}]` **`{pct:.2f}%`** (`{active_context:,}` / `{limit:,}`)\n\n"
+                    f"- **Source:** {source_label}\n"
+                    f"- **Active Model:** `{cfg.model}`\n"
+                    f"- **Window Limit:** **`{limit:,}`** tokens\n"
+                    f"- **Active Context:** **`{active_context:,}`** tokens (`{pct:.2f}%` used)\n"
+                    f"- **Remaining:** `{remaining:,}` tokens (`{(100 - pct):.2f}%` free)\n"
+                    f"- **Total Output:** `{cfg.total_output_tokens:,}` tokens\n"
+                    f"- **Total Thinking:** `{cfg.total_thinking_tokens:,}` tokens\n"
+                    f"- **Turns Recorded:** `{turn_count or cfg.turn_count}`\n"
+                    f"- **Active Workspace:** `{cfg.workspace}`\n\n"
                     f"> *Tip: If context approaches 80%, run `/compact` to generate a structured summary or `/branch` to start an independent branch.*"
                 )
                 await self.broadcast(
