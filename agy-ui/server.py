@@ -853,7 +853,7 @@ def get_agy_version() -> str:
     return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
 APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "133")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "134")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
@@ -10385,13 +10385,14 @@ class AgyProcessOrchestrator:
                         logger.debug("Failed to set model '%s' in ACP: %s", clean_model, e)
                         need_adopt_live = True
 
-                if need_adopt_live and live_acp_model:
-                    ctx.model = live_acp_model
-                    clean_model = live_acp_model
+                adopted_model = live_acp_model or self._acp_default_model
+                if need_adopt_live and adopted_model:
+                    ctx.model = adopted_model
+                    clean_model = adopted_model
                     if ctx.active_snapshot:
-                        ctx.active_snapshot.model = live_acp_model
+                        ctx.active_snapshot.model = adopted_model
                     if not self.draft_context.model:
-                        self.draft_context.model = live_acp_model
+                        self.draft_context.model = adopted_model
                     if final_cid:
                         save_persisted_session_config(final_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
                     await self.broadcast({
@@ -10823,7 +10824,7 @@ class AgyProcessOrchestrator:
 
         self._acp_sessions[new_cid] = new_cid
         self._acp_session_to_cid[new_cid] = new_cid
-        self._record_acp_default_effort(new_cid, res)
+        self._record_acp_session_defaults(new_cid, res)
 
         # Propagate workspace override to the forked session
         def _mut_ws(cur: dict[str, Any]) -> None:
@@ -11295,8 +11296,8 @@ class AgyProcessOrchestrator:
                     await self.broadcast({"type": "open_external_url", "url": self.cached_auth_url})
                     await self.broadcast({
                         "type": "auth_required",
-                        "conversation_id": conversation_id,
-                        "reason": "expired" if conversation_id else ("reauth" if self._auth_is_reauth else "unauthenticated"),
+                        "conversation_id": conversation_id or self.auth_cid,
+                        "reason": "reauth" if self._auth_is_reauth else ("expired" if ((conversation_id or self.auth_cid) and self._pending_auth_prompt) else "unauthenticated"),
                         "url": self.cached_auth_url,
                         "turn_id": turn_id,
                     })
@@ -11305,7 +11306,11 @@ class AgyProcessOrchestrator:
                     logger.info("Auth already in progress; awaiting URL.")
                     return
 
-            effective_cid = conversation_id or self._pending_auth_cid or self.auth_cid
+            effective_cid = (
+                (conversation_id or self._pending_auth_cid or self.auth_cid)
+                if (self._pending_auth_prompt or not standalone)
+                else None
+            )
             self._cleanup_auth()
             self.auth_cid = effective_cid
             if original_prompt:
@@ -11318,7 +11323,7 @@ class AgyProcessOrchestrator:
                 env = _clean_cli_subprocess_env({"TERM": "xterm-256color"})
                 existing_real_tok, _ = _find_active_oauth_token_file(GEMINI_DIR)
                 already_signed_in = is_oauth_token_valid()
-                self._auth_is_reauth = bool(already_signed_in and standalone and not effective_cid and not self._pending_auth_prompt)
+                self._auth_is_reauth = bool(already_signed_in and standalone and not self._pending_auth_prompt)
 
                 if standalone or already_signed_in or (existing_real_tok is not None):
                     TMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -11403,7 +11408,7 @@ class AgyProcessOrchestrator:
                 if valid_url and auth_url:
                     self.is_authenticating = True
                     self.auth_turn_id = turn_id
-                    self.auth_cid = conversation_id
+                    self.auth_cid = effective_cid
                     self.cached_auth_url = auth_url
 
                     logger.info("Captured OAuth URL from agy login --no-browser: %s...", auth_url[:60])
@@ -11412,8 +11417,8 @@ class AgyProcessOrchestrator:
                     await self.broadcast(
                         {
                             "type": "auth_required",
-                            "conversation_id": conversation_id,
-                            "reason": "expired" if conversation_id else ("reauth" if self._auth_is_reauth else "unauthenticated"),
+                            "conversation_id": effective_cid,
+                            "reason": "reauth" if self._auth_is_reauth else ("expired" if (effective_cid and self._pending_auth_prompt) else "unauthenticated"),
                             "url": auth_url,
                             "turn_id": turn_id,
                         }
@@ -14829,13 +14834,17 @@ class AgyWebServer:
             return
 
         if mtype in ("request_auth_url", "trigger_login"):
-            req_cid = str(data.get("conversation_id") or "").strip() or self.orchestrator._pending_auth_cid or None
-            is_standalone = not bool(self.orchestrator._pending_auth_prompt)
+            has_pending = bool(self.orchestrator._pending_auth_prompt)
+            req_cid = (
+                (str(data.get("conversation_id") or "").strip() or self.orchestrator._pending_auth_cid or None)
+                if has_pending
+                else None
+            )
             asyncio.create_task(
                 self.orchestrator.trigger_in_app_login(
                     turn_id=None,
                     conversation_id=req_cid,
-                    standalone=is_standalone,
+                    standalone=not has_pending,
                 )
             )
             return
