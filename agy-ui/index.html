@@ -5845,6 +5845,9 @@
           if (defBuf) {
             state.sessionBuffers.delete('default');
             defBuf.conversationId = cid;
+            if (!defBuf.model && state.model) defBuf.model = state.model;
+            if (defBuf.effort === undefined) defBuf.effort = state.effort;
+            if (!defBuf.mode && state.mode) defBuf.mode = state.mode;
             state.sessionBuffers.set(cid, defBuf);
           }
           setInitializingControlsState(false);
@@ -5973,6 +5976,9 @@
           draftAttachments: [],
           activeUserPrompt: '',
           activeUserAttachments: [],
+          model: null,
+          effort: undefined,
+          mode: null,
         });
         return state.sessionBuffers.get(cid);
       }
@@ -6184,6 +6190,13 @@
           sessionTitle.textContent = sInfo.title;
         }
         syncHeaderAndControlsForSession(targetBuf);
+        if (targetBuf && targetBuf.model) {
+          updateConfigPills({
+            model: targetBuf.model,
+            mode: targetBuf.mode || state.mode,
+            effort: targetBuf.effort !== undefined ? targetBuf.effort : null,
+          });
+        }
         if (window.AndroidApp && typeof window.AndroidApp.setActiveSession === 'function') {
           window.AndroidApp.setActiveSession(newCid);
         }
@@ -6827,14 +6840,18 @@
         }
         if (cfg.model) {
           state.model = cfg.model;
-          try { localStorage.setItem('agy_user_model', cfg.model); } catch (e) {}
+          if (!state.conversationId) {
+            try { localStorage.setItem('agy_user_model', cfg.model); } catch (e) {}
+          }
         }
         if ('effort' in cfg) {
           state.effort = cfg.effort || null;
-          try {
-            if (state.effort) localStorage.setItem('agy_user_effort', state.effort);
-            else localStorage.removeItem('agy_user_effort');
-          } catch (e) {}
+          if (!state.conversationId) {
+            try {
+              if (state.effort) localStorage.setItem('agy_user_effort', state.effort);
+              else localStorage.removeItem('agy_user_effort');
+            } catch (e) {}
+          }
         }
         const effToShow = getEffectiveEffortForModel(state.model, state.effort);
         if (labelEffort) {
@@ -6977,9 +6994,25 @@
             }
             break;
 
-          case 'config_updated':
-            updateConfigPills(msg.config);
+          case 'config_updated': {
+            const cfg = msg.config || {};
+            const cfgCid = cfg.conversation_id !== undefined ? cfg.conversation_id : msg.conversation_id;
+            const hasValidCfgCid = Boolean(
+              cfgCid && cfgCid !== 'default' && cfgCid !== 'session-draft' && cfgCid !== 'null' && cfgCid !== 'undefined'
+            );
+            if (hasValidCfgCid) {
+              const cfgBuf = getOrCreateSessionBuffer(cfgCid);
+              if (cfg.model) cfgBuf.model = cfg.model;
+              if ('effort' in cfg) cfgBuf.effort = cfg.effort || null;
+              if (cfg.mode) cfgBuf.mode = cfg.mode;
+            }
+            if (msg.force_switch || cfg.force_switch || isDraftOrMatchesSession(cfgCid)) {
+              updateConfigPills(cfg);
+            } else if (cfg.model_efforts && typeof cfg.model_efforts === 'object') {
+              state.modelEfforts = { ...cfg.model_efforts };
+            }
             break;
+          }
 
           case 'session_status': {
             const cid = msg.conversation_id;
@@ -7063,6 +7096,11 @@
               // Background session history update while user explicitly tapped new session
               const b = getOrCreateSessionBuffer(msg.conversation_id);
               if (msg.messages) b.messages = msg.messages;
+              if (msg.config) {
+                if (msg.config.model) b.model = msg.config.model;
+                if ('effort' in msg.config) b.effort = msg.config.effort || null;
+                if (msg.config.mode) b.mode = msg.config.mode;
+              }
               renderSessionDrawerList();
               if (!chatViewport.querySelector('.msg-row') && !chatViewport.querySelector('#emptyWelcome')) {
                 renderEmptyWelcome();
@@ -7074,6 +7112,11 @@
               // Background session history update - update its buffer only, do not hijack active view
               const b = getOrCreateSessionBuffer(msg.conversation_id);
               if (msg.messages) b.messages = msg.messages;
+              if (msg.config) {
+                if (msg.config.model) b.model = msg.config.model;
+                if ('effort' in msg.config) b.effort = msg.config.effort || null;
+                if (msg.config.mode) b.mode = msg.config.mode;
+              }
               renderSessionDrawerList();
               break;
             }
@@ -7082,9 +7125,15 @@
             const histBuf = getOrCreateSessionBuffer(msg.conversation_id);
 
             state.conversationId = msg.conversation_id;
-            try { localStorage.setItem('agy_last_active_cid', msg.conversation_id); } catch (_) {}
+            try {
+              if (msg.conversation_id) localStorage.setItem('agy_last_active_cid', msg.conversation_id);
+              else localStorage.removeItem('agy_last_active_cid');
+            } catch (_) {}
             sessionTitle.textContent = msg.title || 'New Conversation';
             if (msg.config) {
+              if (msg.config.model) histBuf.model = msg.config.model;
+              if ('effort' in msg.config) histBuf.effort = msg.config.effort || null;
+              if (msg.config.mode) histBuf.mode = msg.config.mode;
               updateConfigPills(msg.config);
             }
             if (msg.workspace) {
@@ -7544,11 +7593,13 @@
 
           case 'models_updated':
             state.models = msg.models || [];
-            if (state.models.length > 0 && !state.model) {
-              const savedModel = localStorage.getItem('agy_user_model');
-              const hasSaved = savedModel && state.models.some(m => m.id === savedModel);
-              const hasFlash = state.models.some(m => m.id === 'gemini-3.8-flash');
-              state.model = hasSaved ? savedModel : (hasFlash ? 'gemini-3.8-flash' : state.models[0].id);
+            if (state.models.length > 0) {
+              if (!state.model) {
+                const savedModel = localStorage.getItem('agy_user_model');
+                const hasSaved = savedModel && state.models.some(m => m.id === savedModel);
+                const hasFlash = state.models.some(m => m.id === 'gemini-3.8-flash');
+                state.model = hasSaved ? savedModel : (hasFlash ? 'gemini-3.8-flash' : state.models[0].id);
+              }
               updateConfigPills({ model: state.model });
             }
             break;
@@ -9375,12 +9426,7 @@
           if (sessionTitle) {
             sessionTitle.textContent = 'New Conversation';
           }
-          sendWs({
-            type: 'new_session',
-            model: state.model,
-            effort: state.effort,
-            mode: state.mode
-          });
+          sendWs({ type: 'new_session' });
         } catch (err) {
           console.error('Error in btnNewSession click:', err);
           setInitializingControlsState(false);
@@ -9730,7 +9776,9 @@
               e.stopPropagation();
               const ef = btn.getAttribute('data-effort');
               state.effort = ef;
-              sendWs({ type: 'update_config', effort: ef });
+              const sb = getOrCreateSessionBuffer(state.conversationId || 'default');
+              sb.effort = ef;
+              sendWs({ type: 'update_config', conversation_id: state.conversationId, effort: ef });
               openModelSheet();
             });
           });
@@ -9797,9 +9845,12 @@
             e.stopPropagation();
             const ef = btn.getAttribute('data-effort');
             state.effort = ef;
-            if (activeBaseId) state.modelEfforts[activeBaseId] = ef;
+            if (!state.conversationId && activeBaseId) state.modelEfforts[activeBaseId] = ef;
+            const sb = getOrCreateSessionBuffer(state.conversationId || 'default');
+            sb.model = state.model;
+            sb.effort = state.effort;
             updateConfigPills({ model: state.model, effort: state.effort });
-            sendWs({ type: 'update_config', model: state.model, effort: state.effort });
+            sendWs({ type: 'update_config', conversation_id: state.conversationId, model: state.model, effort: state.effort });
             openModelSheet();
           });
         });
@@ -9817,8 +9868,11 @@
               state.effort = null;
             }
 
+            const sb = getOrCreateSessionBuffer(state.conversationId || 'default');
+            sb.model = chosen;
+            sb.effort = state.effort;
             updateConfigPills({ model: chosen, effort: state.effort });
-            sendWs({ type: 'update_config', model: chosen, effort: state.effort });
+            sendWs({ type: 'update_config', conversation_id: state.conversationId, model: chosen, effort: state.effort });
             closeOverlays();
           });
         });
@@ -9848,8 +9902,10 @@
           el.addEventListener('click', () => {
             const chosen = el.getAttribute('data-mode');
             state.mode = chosen;
+            const sb = getOrCreateSessionBuffer(state.conversationId || 'default');
+            sb.mode = chosen;
             updateConfigPills({ mode: chosen });
-            sendWs({ type: 'update_config', mode: chosen });
+            sendWs({ type: 'update_config', conversation_id: state.conversationId, mode: chosen });
             closeOverlays();
           });
         });

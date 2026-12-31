@@ -242,15 +242,15 @@ In `v1.9.5`, pruned, aborted, or headless sessions frequently remain stuck at th
 
 ## 5. Acceptance Criteria
 
-- [ ] **AC-1.1:** `version.properties`, `app/build.gradle.kts`, and `server.py` all report/default `AGY_MIN_VERSION=1.6.6` and `VERSION_NAME=1.10.0`.
-- [ ] **AC-1.2:** Running app with an installed `< 1.6.6` engine cleanly blocks turns with `ENGINE_UPDATE_REQUIRED` and offers one-tap engine update in **Settings → Software Updates**.
-- [ ] **AC-1.3:** On-device VA39 patcher requires non-empty `expected_sha512`, verifies non-zero pattern match counts across required categories, executes `--version` dry-run with regex semver extraction asserting `>= 1.6.6`, swaps atomically via `os.replace()` (no pre-unlink), invalidates `_cached_agy_version`, recycles `agy acp` to the live binary, and re-locks `usr/opt/agy` to `0555`. Failed dry-runs leave the previous binary intact.
-- [ ] **AC-1.4:** Selecting `xhigh` or `max` on supported models persists through `update_config` (syncing active `SessionExecutionContext`), `execute_turn`, `/effort`, and reloads correctly in the UI; switching to a model without an explicit saved effort uses `effort: null` and omits `thought_level` so ACP applies the family default.
-- [ ] **AC-1.5:** `ensure_acp_daemon()` always passes `--dangerously-skip-permissions` (keeping normal edits, shell commands, and MCP calls silent on Android); `_handle_acp_notification` spawns a non-blocking task (never deadlocking `_consume_stdout_stream`), emits native notification + reconnect re-hydration, never blindly selects `options[0]`, and routes only `agy`'s 5 forced escalations to the interactive approval flow (failing closed with `cancelled`/`reject_once` when unattended or cancelled).
-- [ ] **AC-1.6:** Attaching an image sends a real ACP `{"type": "image", ...}` content block via `att["mime_type"]` and file bytes loaded off the event loop (not silently skipped).
-- [ ] **AC-1.7:** Skills placed in `~/.agents/skills/` appear in **Settings → Skills**, precedence follows Workspace > `~/.gemini/config/skills/` > `~/.agents/skills/` > Builtin, versioned `<pkg>/<ver>/SKILL.md` resolves only `stable` or highest SemVer with depth-2 safe validation, and escaping symlinks are rejected using `os.path.commonpath`.
-- [ ] **AC-1.8:** Ghost/pruned sessions (missing `.db` + missing `transcript.jsonl`, or idle `>= 10m` empty 0-step zero-time shells) are filtered out of `list_conversations()` and swept cleanly during storage cleanup; `formatRelativeTime()` never renders `739980d ago` for Go zero timestamps (`year < 2000`).
-- [ ] **AC-1.9:** `python3 scripts/verify_architectural_invariants.py` passes with zero errors.
+- [x] **AC-1.1:** `version.properties`, `app/build.gradle.kts`, and `server.py` all report/default `AGY_MIN_VERSION=1.6.6` and `VERSION_NAME=1.10.0`.
+- [x] **AC-1.2:** Running app with an installed `< 1.6.6` engine cleanly blocks turns with `ENGINE_UPDATE_REQUIRED` and offers one-tap engine update in **Settings → Software Updates**.
+- [x] **AC-1.3:** On-device VA39 patcher requires non-empty `expected_sha512`, verifies non-zero pattern match counts across required categories, executes `--version` dry-run with regex semver extraction asserting `>= 1.6.6`, swaps atomically via `os.replace()` (no pre-unlink), invalidates `_cached_agy_version`, recycles `agy acp` to the live binary, and re-locks `usr/opt/agy` to `0555`. Failed dry-runs leave the previous binary intact.
+- [x] **AC-1.4:** Selecting `xhigh` or `max` on supported models persists through `update_config` (syncing active `SessionExecutionContext`), `execute_turn`, `/effort`, and reloads correctly in the UI; switching to a model without an explicit saved effort uses `effort: null` and omits `thought_level` so ACP applies the family default.
+- [x] **AC-1.5:** `ensure_acp_daemon()` always passes `--dangerously-skip-permissions` (keeping normal edits, shell commands, and MCP calls silent on Android); `_handle_acp_notification` spawns a non-blocking task (never deadlocking `_consume_stdout_stream`), emits native notification + reconnect re-hydration, never blindly selects `options[0]`, and routes only `agy`'s 5 forced escalations to the interactive approval flow (failing closed with `cancelled`/`reject_once` when unattended or cancelled).
+- [x] **AC-1.6:** Attaching an image sends a real ACP `{"type": "image", ...}` content block via `att["mime_type"]` and file bytes loaded off the event loop (not silently skipped).
+- [x] **AC-1.7:** Skills placed in `~/.agents/skills/` appear in **Settings → Skills**, precedence follows Workspace > `~/.gemini/config/skills/` > `~/.agents/skills/` > Builtin, versioned `<pkg>/<ver>/SKILL.md` resolves only `stable` or highest SemVer with depth-2 safe validation, and escaping symlinks are rejected using `os.path.commonpath`.
+- [x] **AC-1.8:** Ghost/pruned sessions (missing `.db` + missing `transcript.jsonl`, or idle `>= 10m` empty 0-step zero-time shells) are filtered out of `list_conversations()` and swept cleanly during storage cleanup; `formatRelativeTime()` never renders `739980d ago` for Go zero timestamps (`year < 2000`).
+- [x] **AC-1.9:** `python3 scripts/verify_architectural_invariants.py` passes with zero errors.
 
 ---
 
@@ -269,7 +269,7 @@ In `v1.9.5`, pruned, aborted, or headless sessions frequently remain stuck at th
   - **Steps:** Open **Settings [⚙] → Software Updates → Antigravity CLI Engine**, tap **Update / Install Engine**, and wait for progress to reach 100%. Return to chat and send `/version`.
   - **Expected:** Progress steps cleanly through Downloading → Extracting → Patching → Verifying → Ready. `/version` immediately reports App `1.10.0` and CLI `>= 1.6.6` (no force-close needed), and normal prompts succeed right away.
 
-- [ ] **MT-1.3 — `xhigh` & `max` Reasoning Effort Selection & Persistence**
+- [x] **MT-1.3 — `xhigh` & `max` Reasoning Effort Selection & Persistence** *(PASSED — 2026-12-31)*
   - **Steps:** Tap the **Model** pill, pick a model supporting `xhigh`/`max` (e.g., `gemini-4-neon`), tap **XHigh** (verify label capitalization), send a prompt, then force-close and reopen the app. Repeat via `/effort max` in chat.
   - **Expected:** `XHigh` / `Max` button highlights cleanly, persists across app restarts, and `/effort` card displays the updated effort and supported levels (not hardcoded `low | medium | high`).
 
@@ -281,7 +281,7 @@ In `v1.9.5`, pruned, aborted, or headless sessions frequently remain stuck at th
   - **Steps:** In `default` mode, ask the agent to read a file, make a small edit in a test file, and run a normal command (e.g., `"check git status"`).
   - **Expected:** All reads, edits, and standard shell/MCP calls execute silently with zero permission popups (`--dangerously-skip-permissions` remains active).
 
-- [ ] **MT-1.6 — Forced Permission Escalation & Fail-Closed Behavior**
+- [x] **MT-1.6 — Forced Permission Escalation & Fail-Closed Behavior** *(PASSED — 2026-12-31)*
   - **Steps:** Trigger one of `agy`'s forced escalations (e.g., add a temporary `ask` rule for a benign tool/command in `~/.gemini/antigravity-cli/settings.json` via chat, or invoke a built-in protected command). First test tapping **Deny**, then re-trigger and tap **Allow once**, then re-trigger and tap **Stop/Cancel** on the turn.
   - **Expected:** Escalation does **not** blindly auto-approve. **Deny** rejects the tool cleanly; **Allow once** executes it; cancelling the turn dismisses the prompt and fails closed without executing the command.
 
@@ -299,18 +299,18 @@ In `v1.9.5`, pruned, aborted, or headless sessions frequently remain stuck at th
 
 ### 6.2 Manual Regression Tests
 
-- **REG-1.1 — Failed / Offline Engine Update Preserves Working Binary**
+- [x] **REG-1.1 — Failed / Offline Engine Update Preserves Working Binary** *(PASSED — 2026-12-31)*
   - **Steps:** Enable Airplane Mode (or disconnect Wi-Fi/cellular) while on a working `>= 1.6.6` engine, tap **Check / Update Engine** in **Settings [⚙] → Software Updates**, then turn connectivity back on and send a chat prompt.
   - **Expected:** Update fails gracefully with a readable error; existing engine binary remains intact and chat continues working normally.
 
-- **REG-1.2 — Existing Global & Workspace Skills Edit/Delete Still Works**
+- [x] **REG-1.2 — Existing Global & Workspace Skills Edit/Delete Still Works** *(PASSED — 2026-12-31)*
   - **Steps:** In **Settings [⚙] → Skills**, create a new global skill, edit its body, save, reopen to confirm changes persisted, then delete it. Confirm protected system skills do not appear editable.
   - **Expected:** Create, read, update, and delete succeed without permission errors.
 
-- **REG-1.3 — Slash Commands & `/codesearch` Removal Check**
+- [x] **REG-1.3 — Slash Commands & `/codesearch` Removal Check** *(PASSED — 2026-12-31)*
   - **Steps:** Type `/` in the composer to inspect autocomplete, then run `/status`, `/version`, `/mode`, and `/help`.
   - **Expected:** All standard slash commands return valid cards; `/codesearch`, `/cs`, and `/search` are not advertised in autocomplete or `/help`.
 
-- **REG-1.4 — `read_file` Tool Cards & Non-Interactive Subagent Stability**
+- [x] **REG-1.4 — `read_file` Tool Cards & Non-Interactive Subagent Stability** *(PASSED — 2026-12-31)*
   - **Steps:** Ask the agent to inspect a file and delegate a quick research task to a subagent.
   - **Expected:** `read_file` output renders cleanly without assuming `<line>:` prefixes; subagent completion does not produce UI errors when no checklist updates are emitted.

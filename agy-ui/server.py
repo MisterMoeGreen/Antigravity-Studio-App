@@ -416,6 +416,84 @@ def update_app_settings(mutator: Any) -> dict[str, Any]:
         return cur
 
 
+_UNSET = object()
+
+
+def _is_valid_session_cid(cid: Optional[str]) -> bool:
+    s = (cid or "").strip()
+    return bool(s) and s not in ("default", "null", "undefined") and not s.startswith("session-")
+
+
+def _set_session_config_entry(
+    cur: dict[str, Any],
+    cid: str,
+    *,
+    model: Optional[str] = None,
+    mode: Optional[str] = None,
+    effort: Any = _UNSET,
+    max_entries: int = 200,
+) -> dict[str, Any]:
+    sc = dict(cur.get("session_configs") or {})
+    entry = dict(sc.get(cid) or {})
+    if model is not None:
+        entry["model"] = model
+    if mode is not None:
+        entry["mode"] = mode
+    if effort is not _UNSET:
+        entry["effort"] = effort
+    entry["updated_at"] = int(time.time())
+    sc[cid] = entry
+    if len(sc) > max_entries:
+        sorted_keys = sorted(
+            sc.keys(),
+            key=lambda k: int((sc.get(k) or {}).get("updated_at") or 0) if isinstance(sc.get(k), dict) else 0,
+        )
+        for old_k in sorted_keys[: len(sc) - max_entries]:
+            sc.pop(old_k, None)
+    cur["session_configs"] = sc
+    return entry
+
+
+def get_persisted_session_config(cid: Optional[str]) -> dict[str, Any]:
+    if not _is_valid_session_cid(cid):
+        return {}
+    clean_cid = str(cid).strip()
+    sc = load_app_settings().get("session_configs")
+    if isinstance(sc, dict):
+        entry = sc.get(clean_cid)
+        if isinstance(entry, dict):
+            return dict(entry)
+    return {}
+
+
+def save_persisted_session_config(
+    cid: Optional[str],
+    *,
+    model: Optional[str] = None,
+    mode: Optional[str] = None,
+    effort: Any = _UNSET,
+    max_entries: int = 200,
+) -> dict[str, Any]:
+    if not _is_valid_session_cid(cid):
+        return {}
+    clean_cid = str(cid).strip()
+    saved_entry: dict[str, Any] = {}
+
+    def _mut(cur: dict[str, Any]) -> None:
+        nonlocal saved_entry
+        saved_entry = _set_session_config_entry(
+            cur,
+            clean_cid,
+            model=model,
+            mode=mode,
+            effort=effort,
+            max_entries=max_entries,
+        )
+
+    update_app_settings(_mut)
+    return saved_entry
+
+
 def _read_varint(stream: io.BytesIO) -> Optional[int]:
     val = 0
     shift = 0
@@ -6410,13 +6488,17 @@ class AntigravityStorageEngine:
                 except Exception:
                     pass
 
-            # 9. Remove from app_settings.json (session_workspaces) atomically
+            # 9. Remove from app_settings.json (session_workspaces, session_configs) atomically
             try:
                 def _mut_del_ws(cur: dict[str, Any]) -> None:
                     sw = dict(cur.get("session_workspaces") or {})
                     if cid in sw:
                         sw.pop(cid, None)
                         cur["session_workspaces"] = sw
+                    sc = dict(cur.get("session_configs") or {})
+                    if cid in sc:
+                        sc.pop(cid, None)
+                        cur["session_configs"] = sc
                 update_app_settings(_mut_del_ws)
             except Exception:
                 pass
@@ -7430,6 +7512,7 @@ def resolve_family_effort(
     model_id: Optional[str],
     explicit_effort: Optional[str],
     discovered_models: list[dict[str, Any]],
+    use_saved_defaults: bool = True,
 ) -> Optional[str]:
     base_id = _normalize_base_model(model_id)
     supported: list[str] = []
@@ -7443,6 +7526,9 @@ def resolve_family_effort(
         if ef in VALID_EFFORTS:
             if not supported or ef in supported:
                 return ef
+        return None
+
+    if not use_saved_defaults:
         return None
 
     saved_map = load_app_settings().get("model_efforts")
@@ -7715,13 +7801,8 @@ class AgyProcessOrchestrator:
                 return s.active_proc
         return None
 
-    def _active_view_defaults(self) -> tuple[str, str, Optional[str]]:
-        """Return (model, mode, effort) from the active view session, persistent defaults, or dynamic discovery."""
-        if self.active_view_cid and self.active_view_cid in self._sessions:
-            v = self._sessions[self.active_view_cid]
-            if v.model:
-                return v.model, v.mode or self.default_mode, v.effort
-
+    def _global_defaults(self) -> tuple[str, str, Optional[str]]:
+        """Return (model, mode, effort) from global persistent defaults or discovery (never from active session)."""
         if self.default_model:
             eff = resolve_family_effort(self.default_model, self.default_effort, self.discovered_models)
             return self.default_model, self.default_mode, eff
@@ -7744,27 +7825,44 @@ class AgyProcessOrchestrator:
                 default_model = "gemini-3.8-flash"
             else:
                 default_model = self.discovered_models[0]["id"]
-        return default_model, self.default_mode, self.default_effort
+        eff = resolve_family_effort(default_model, self.default_effort, self.discovered_models)
+        return default_model, self.default_mode, eff
+
+    def _active_view_defaults(self) -> tuple[str, str, Optional[str]]:
+        """Return (model, mode, effort) from the active view session, falling back to global defaults."""
+        if self.active_view_cid and self.active_view_cid in self._sessions:
+            v = self._sessions[self.active_view_cid]
+            if v.model:
+                return v.model, v.mode or self.default_mode, v.effort
+        return self._global_defaults()
 
     def create_new_session_context(
         self,
         workspace: Optional[str] = None,
         model: Optional[str] = None,
         mode: Optional[str] = None,
-        effort: Optional[str] = None,
+        effort: Any = _UNSET,
         title: str = "New Conversation",
     ) -> SessionExecutionContext:
         candidate_ws = workspace
         if not candidate_ws and hasattr(self, "draft_context") and self.draft_context:
             candidate_ws = self.draft_context.workspace
         ws = candidate_ws if (candidate_ws and Path(candidate_ws).is_dir()) else get_default_workspace()
-        default_model, default_mode, default_effort = self._active_view_defaults()
+        default_model, default_mode, default_effort = self._global_defaults()
+        use_model = model or default_model
+        use_mode = mode or default_mode
+        if effort is not _UNSET:
+            use_effort = effort
+        elif model and _normalize_base_model(model) != _normalize_base_model(default_model):
+            use_effort = resolve_family_effort(use_model, None, self.discovered_models)
+        else:
+            use_effort = default_effort
         return SessionExecutionContext(
             conversation_id="",
             workspace=ws,
-            model=model or default_model,
-            mode=mode or default_mode,
-            effort=effort or default_effort,
+            model=use_model,
+            mode=use_mode,
+            effort=use_effort,
             title=title,
         )
 
@@ -7774,7 +7872,7 @@ class AgyProcessOrchestrator:
         workspace: Optional[str] = None,
         model: Optional[str] = None,
         mode: Optional[str] = None,
-        effort: Optional[str] = None,
+        effort: Any = _UNSET,
     ) -> SessionExecutionContext:
         cid = (conversation_id or "").strip()
         if cid in self._migrated_cids:
@@ -7789,18 +7887,31 @@ class AgyProcessOrchestrator:
                     self.draft_context.model = model
                 if mode:
                     self.draft_context.mode = mode
-                if effort:
+                if effort is not _UNSET:
                     self.draft_context.effort = effort
                 return self.draft_context
         if cid not in self._sessions:
             ws = workspace or get_default_workspace()
-            default_model, default_mode, default_effort = self._active_view_defaults()
+            persisted = get_persisted_session_config(cid)
+            default_model, default_mode, default_effort = self._global_defaults()
+            init_model = model or persisted.get("model") or default_model
+            init_mode = mode or persisted.get("mode") or default_mode
+            if effort is not _UNSET:
+                init_effort = effort
+            elif "effort" in persisted:
+                init_effort = persisted.get("effort")
+            elif persisted.get("model"):
+                init_effort = resolve_family_effort(init_model, None, self.discovered_models)
+            elif model and _normalize_base_model(model) != _normalize_base_model(default_model):
+                init_effort = resolve_family_effort(init_model, None, self.discovered_models)
+            else:
+                init_effort = resolve_family_effort(init_model, default_effort, self.discovered_models)
             self._sessions[cid] = SessionExecutionContext(
                 conversation_id=cid,
                 workspace=ws,
-                model=model or default_model,
-                mode=mode or default_mode,
-                effort=effort or default_effort,
+                model=init_model,
+                mode=init_mode,
+                effort=init_effort,
             )
         ctx = self._sessions[cid]
         if workspace and Path(workspace).is_dir():
@@ -7809,7 +7920,7 @@ class AgyProcessOrchestrator:
             ctx.model = model
         if mode:
             ctx.mode = mode
-        if effort:
+        if effort is not _UNSET:
             ctx.effort = effort
         ctx.last_activity = time.time()
         return ctx
@@ -8995,7 +9106,7 @@ class AgyProcessOrchestrator:
         attachments: Optional[list[dict[str, Any]]] = None,
         model: Optional[str] = None,
         mode: Optional[str] = None,
-        effort: Optional[str] = None,
+        effort: Any = _UNSET,
         workspace: Optional[str] = None,
         initial_title: Optional[str] = None,
         is_background_feedback: bool = False,
@@ -9034,6 +9145,8 @@ class AgyProcessOrchestrator:
                 effort=effort,
             )
             cid = ctx.conversation_id
+            if _is_valid_session_cid(cid) and not get_persisted_session_config(cid):
+                save_persisted_session_config(cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
 
         # 1. Spontaneous daemon turn or background feedback settlement (wait up to 5s for feedback to wrap up)
         if getattr(ctx, "is_background_feedback_running", False) or (getattr(ctx, "spontaneous_turn_id", None) and ctx.is_running):
@@ -9206,7 +9319,8 @@ class AgyProcessOrchestrator:
                                 acp_session_id = real_cid
                                 self._record_acp_default_effort(real_cid, new_res)
                                 self.storage.update_conversation_workspace(real_cid, ctx.workspace)
-                                d_model, d_mode, d_effort = self._active_view_defaults()
+                                save_persisted_session_config(real_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
+                                d_model, d_mode, d_effort = self._global_defaults()
                                 self.draft_context = SessionExecutionContext(
                                     conversation_id="",
                                     workspace=get_default_workspace(),
@@ -9283,7 +9397,9 @@ class AgyProcessOrchestrator:
                     except Exception as e:
                         logger.debug("Failed to set model in ACP: %s", e)
 
-                effective_effort = resolve_family_effort(clean_model, ctx.effort, self.discovered_models)
+                effective_effort = resolve_family_effort(
+                    clean_model, ctx.effort, self.discovered_models, use_saved_defaults=False
+                )
                 if effective_effort:
                     try:
                         eff_res = await self.acp_call("session/set_config_option", {
@@ -12905,7 +13021,7 @@ class AgyWebServer:
                 if not self.discovered_models:
                     self.discovered_models = await self.discover_models()
                 if not self.orchestrator.config.model:
-                    d_model, d_mode, d_effort = self.orchestrator._active_view_defaults()
+                    d_model, d_mode, d_effort = self.orchestrator._global_defaults()
                     self.orchestrator.config.model = d_model
                     self.orchestrator.config.effort = d_effort
 
@@ -13005,6 +13121,15 @@ class AgyWebServer:
                                     "meta": meta,
                                     "workspace": ctx.workspace,
                                     "git_branch": branch,
+                                    "config": {
+                                        "conversation_id": active_cid,
+                                        "model": ctx.model,
+                                        "mode": ctx.mode,
+                                        "effort": ctx.effort,
+                                        "model_efforts": load_app_settings().get("model_efforts", {}),
+                                        "workspace": ctx.workspace,
+                                        "git_branch": branch,
+                                    },
                                     "messages": history,
                                     "is_running": ctx.is_running,
                                     "current_action": ctx.current_action,
@@ -14261,7 +14386,8 @@ class AgyWebServer:
                     prompt = f"{comp_lines}\n\n{prompt}"
 
             # Update session execution context if sent with prompt
-            if cid:
+            is_existing_cid = _is_valid_session_cid(cid)
+            if is_existing_cid:
                 ctx = self.orchestrator.get_or_create_context(cid)
             else:
                 ctx = self.orchestrator.draft_context
@@ -14269,25 +14395,30 @@ class AgyWebServer:
                 target_ws = Path(os.path.expanduser(str(data["workspace"]))).resolve()
                 if target_ws.is_dir():
                     ctx.workspace = str(target_ws)
-                    self.orchestrator.config.workspace = str(target_ws)
+                    if not is_existing_cid:
+                        self.orchestrator.config.workspace = str(target_ws)
+            update_globals = (not is_existing_cid) or (self.orchestrator.default_model is None)
             settings_patch: dict[str, Any] = {}
             model_changed = False
             if data.get("model"):
                 new_model = str(data["model"])
                 model_changed = _normalize_base_model(new_model) != _normalize_base_model(ctx.model)
                 ctx.model = new_model
-                self.orchestrator.default_model = ctx.model
-                settings_patch["default_model"] = ctx.model
+                if update_globals:
+                    self.orchestrator.default_model = ctx.model
+                    settings_patch["default_model"] = ctx.model
             if data.get("mode"):
                 chosen_mode = str(data["mode"])
                 if chosen_mode in ("default", "accept-edits", "plan"):
                     ctx.mode = chosen_mode
-                    self.orchestrator.default_mode = chosen_mode
-                    settings_patch["default_mode"] = chosen_mode
+                    if update_globals:
+                        self.orchestrator.default_mode = chosen_mode
+                        settings_patch["default_mode"] = chosen_mode
                 elif chosen_mode in ("auto", "standard"):
                     ctx.mode = "default"
-                    self.orchestrator.default_mode = "default"
-                    settings_patch["default_mode"] = "default"
+                    if update_globals:
+                        self.orchestrator.default_mode = "default"
+                        settings_patch["default_mode"] = "default"
             base_id = _normalize_base_model(ctx.model)
             effort_set_val: Optional[str] = None
             effort_cleared = False
@@ -14295,22 +14426,33 @@ class AgyWebServer:
                 raw_ef = data.get("effort")
                 if raw_ef is None or str(raw_ef).strip() == "":
                     ctx.effort = None
-                    self.orchestrator.default_effort = None
-                    settings_patch["default_effort"] = None
+                    if update_globals:
+                        self.orchestrator.default_effort = None
+                        settings_patch["default_effort"] = None
                     effort_cleared = True
                 elif str(raw_ef).strip().lower() in VALID_EFFORTS:
                     ctx.effort = str(raw_ef).strip().lower()
-                    self.orchestrator.default_effort = ctx.effort
-                    settings_patch["default_effort"] = ctx.effort
+                    if update_globals:
+                        self.orchestrator.default_effort = ctx.effort
+                        settings_patch["default_effort"] = ctx.effort
                     effort_set_val = ctx.effort
             elif model_changed:
                 ctx.effort = resolve_family_effort(ctx.model, None, self.discovered_models)
-                self.orchestrator.default_effort = ctx.effort
-                settings_patch["default_effort"] = ctx.effort
-            if settings_patch or effort_cleared or effort_set_val:
+                if update_globals:
+                    self.orchestrator.default_effort = ctx.effort
+                    settings_patch["default_effort"] = ctx.effort
+            if settings_patch or effort_cleared or effort_set_val or is_existing_cid:
                 def _mut_prompt(cur: dict[str, Any]) -> None:
                     cur.update(settings_patch)
-                    if base_id and (effort_set_val or effort_cleared):
+                    if is_existing_cid:
+                        _set_session_config_entry(
+                            cur,
+                            cid,
+                            model=ctx.model,
+                            mode=ctx.mode,
+                            effort=ctx.effort,
+                        )
+                    if update_globals and base_id and (effort_set_val or effort_cleared):
                         m_eff = dict(cur.get("model_efforts") or {})
                         if effort_set_val:
                             m_eff[base_id] = effort_set_val
@@ -14429,6 +14571,8 @@ class AgyWebServer:
                 if Path(ws_candidate).is_dir():
                     ws = ws_candidate
             ctx = self.orchestrator.get_or_create_context(cid, workspace=ws)
+            if not get_persisted_session_config(cid):
+                save_persisted_session_config(cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
             raw_history = self.storage.load_transcript(cid)
             history = self.prepare_session_history_messages(ctx, raw_history)
             branch = get_git_branch(ctx.workspace)
@@ -14447,6 +14591,15 @@ class AgyWebServer:
                     "meta": meta,
                     "workspace": ctx.workspace,
                     "git_branch": branch,
+                    "config": {
+                        "conversation_id": cid,
+                        "model": ctx.model,
+                        "mode": ctx.mode,
+                        "effort": ctx.effort,
+                        "model_efforts": load_app_settings().get("model_efforts", {}),
+                        "workspace": ctx.workspace,
+                        "git_branch": branch,
+                    },
                     "messages": history,
                     "is_running": ctx.is_running,
                     "current_action": ctx.current_action,
@@ -14515,14 +14668,18 @@ class AgyWebServer:
             raw_effort = str(data.get("effort") or "").strip().lower()
             req_effort = raw_effort if raw_effort in VALID_EFFORTS else None
             req_mode = str(data.get("mode") or "").strip() or None
-            def_model, def_mode, def_effort = self.orchestrator._active_view_defaults()
+            def_model, def_mode, def_effort = self.orchestrator._global_defaults()
             use_model = req_model or def_model
             use_mode = req_mode or def_mode
-            use_effort = req_effort or def_effort
+            if req_effort is not None:
+                use_effort = req_effort
+            elif req_model and _normalize_base_model(req_model) != _normalize_base_model(def_model):
+                use_effort = resolve_family_effort(use_model, None, self.discovered_models)
+            else:
+                use_effort = def_effort
 
             self.default_workspace = get_default_workspace()
             self.orchestrator.default_workspace = self.default_workspace
-            self.orchestrator.config.workspace = self.default_workspace
             self.orchestrator.active_view_cid = None
             save_app_settings({"last_active_cid": None})
             self.orchestrator.draft_context = SessionExecutionContext(
@@ -14534,10 +14691,12 @@ class AgyWebServer:
                 title="New Conversation",
             )
             branch = get_git_branch(self.default_workspace)
+            model_efforts_map = load_app_settings().get("model_efforts", {})
             await self.broadcast(
                 {
                     "type": "session_history",
                     "conversation_id": None,
+                    "force_switch": True,
                     "title": "New Conversation",
                     "meta": {"workspaces": [self.default_workspace]},
                     "workspace": self.default_workspace,
@@ -14549,6 +14708,7 @@ class AgyWebServer:
                         "model": use_model,
                         "mode": use_mode,
                         "effort": use_effort,
+                        "model_efforts": model_efforts_map,
                         "workspace": self.default_workspace,
                         "git_branch": branch,
                     },
@@ -14558,11 +14718,13 @@ class AgyWebServer:
                 {
                     "type": "config_updated",
                     "conversation_id": None,
+                    "force_switch": True,
                     "config": {
                         "conversation_id": None,
                         "model": use_model,
                         "mode": use_mode,
                         "effort": use_effort,
+                        "model_efforts": model_efforts_map,
                         "workspace": self.default_workspace,
                         "git_branch": branch,
                     },
@@ -14648,10 +14810,10 @@ class AgyWebServer:
                     new_cid = new_session["conversation_id"]
 
                     orig_ctx = self.orchestrator._sessions.get(orig_cid)
-                    def_model, def_mode, def_effort = self.orchestrator._active_view_defaults()
+                    def_model, def_mode, def_effort = self.orchestrator._global_defaults()
                     branch_model = orig_ctx.model if (orig_ctx and orig_ctx.model) else def_model
                     branch_mode = orig_ctx.mode if (orig_ctx and orig_ctx.mode) else def_mode
-                    branch_effort = orig_ctx.effort if (orig_ctx and orig_ctx.effort) else def_effort
+                    branch_effort = orig_ctx.effort if orig_ctx is not None else def_effort
                     branch_ws = orig_ctx.workspace if (orig_ctx and orig_ctx.workspace) else self.default_workspace
 
                     ctx = self.orchestrator.get_or_create_context(
@@ -14661,6 +14823,7 @@ class AgyWebServer:
                         mode=branch_mode,
                         effort=branch_effort,
                     )
+                    save_persisted_session_config(new_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
                     # Clear any task completion queues and feedback timers for the new branch
                     self.orchestrator._pop_pending_task_completions(new_cid)
                     matching_timers = [k for k in self.orchestrator._pending_task_timers if cid_matches(k, new_cid)]
@@ -14672,6 +14835,7 @@ class AgyWebServer:
                     history = self.storage.load_transcript(new_cid)
                     meta = self.storage.get_conversation_meta(new_cid)
                     branch = get_git_branch(ctx.workspace)
+                    branch_model_efforts = load_app_settings().get("model_efforts", {})
                     await self.broadcast(
                         {
                             "type": "session_history",
@@ -14687,6 +14851,7 @@ class AgyWebServer:
                                 "model": ctx.model,
                                 "mode": ctx.mode,
                                 "effort": ctx.effort,
+                                "model_efforts": branch_model_efforts,
                                 "workspace": ctx.workspace,
                                 "git_branch": branch,
                             },
@@ -14702,6 +14867,7 @@ class AgyWebServer:
                                 "model": ctx.model,
                                 "mode": ctx.mode,
                                 "effort": ctx.effort,
+                                "model_efforts": branch_model_efforts,
                                 "workspace": ctx.workspace,
                                 "git_branch": branch,
                             },
@@ -14795,69 +14961,88 @@ class AgyWebServer:
             return
 
         if mtype == "update_config":
-            active_cid = self.orchestrator.active_view_cid or self.orchestrator.config.conversation_id
-            active_ctx = self.orchestrator._sessions.get(active_cid) if active_cid else self.orchestrator.draft_context
-            target_ctxs = [self.orchestrator.config]
-            if active_ctx is not None and active_ctx is not self.orchestrator.config:
-                target_ctxs.append(active_ctx)
+            raw_target_cid = str(data.get("conversation_id") or "").strip()
+            if raw_target_cid in self.orchestrator._migrated_cids:
+                raw_target_cid = self.orchestrator._migrated_cids[raw_target_cid]
+            if _is_valid_session_cid(raw_target_cid):
+                target_cid: Optional[str] = raw_target_cid
+            elif "conversation_id" in data:
+                target_cid = None
+            elif _is_valid_session_cid(self.orchestrator.active_view_cid):
+                target_cid = str(self.orchestrator.active_view_cid).strip()
+            else:
+                target_cid = None
+
+            target_ctx = (
+                self.orchestrator.get_or_create_context(target_cid)
+                if target_cid
+                else self.orchestrator.draft_context
+            )
+            update_globals = (target_cid is None) or (self.orchestrator.default_model is None)
 
             settings_patch: dict[str, Any] = {}
             model_changed = False
             if data.get("model"):
                 m_str = str(data["model"])
-                model_changed = _normalize_base_model(m_str) != _normalize_base_model(self.orchestrator.config.model)
-                for tc in target_ctxs:
-                    tc.model = m_str
-                self.orchestrator.default_model = m_str
-                settings_patch["default_model"] = m_str
+                model_changed = _normalize_base_model(m_str) != _normalize_base_model(target_ctx.model)
+                target_ctx.model = m_str
+                if update_globals:
+                    self.orchestrator.default_model = m_str
+                    settings_patch["default_model"] = m_str
             if data.get("mode"):
                 chosen_mode = str(data["mode"])
                 if chosen_mode in ("default", "accept-edits", "plan"):
-                    for tc in target_ctxs:
-                        tc.mode = chosen_mode
-                    self.orchestrator.default_mode = chosen_mode
-                    settings_patch["default_mode"] = chosen_mode
+                    target_ctx.mode = chosen_mode
+                    if update_globals:
+                        self.orchestrator.default_mode = chosen_mode
+                        settings_patch["default_mode"] = chosen_mode
                 elif chosen_mode in ("auto", "standard"):
-                    for tc in target_ctxs:
-                        tc.mode = "default"
-                    self.orchestrator.default_mode = "default"
-                    settings_patch["default_mode"] = "default"
-            base_id = _normalize_base_model(self.orchestrator.config.model)
+                    target_ctx.mode = "default"
+                    if update_globals:
+                        self.orchestrator.default_mode = "default"
+                        settings_patch["default_mode"] = "default"
+            base_id = _normalize_base_model(target_ctx.model)
             effort_set_val: Optional[str] = None
             effort_cleared = False
             if "effort" in data:
                 raw_ef = data.get("effort")
                 if raw_ef is None or str(raw_ef).strip() == "":
-                    for tc in target_ctxs:
-                        tc.effort = None
-                    self.orchestrator.default_effort = None
-                    settings_patch["default_effort"] = None
+                    target_ctx.effort = None
+                    if update_globals:
+                        self.orchestrator.default_effort = None
+                        settings_patch["default_effort"] = None
                     effort_cleared = True
                 elif str(raw_ef).strip().lower() in VALID_EFFORTS:
                     ef_str = str(raw_ef).strip().lower()
-                    for tc in target_ctxs:
-                        tc.effort = ef_str
-                    self.orchestrator.default_effort = ef_str
-                    settings_patch["default_effort"] = ef_str
+                    target_ctx.effort = ef_str
+                    if update_globals:
+                        self.orchestrator.default_effort = ef_str
+                        settings_patch["default_effort"] = ef_str
                     effort_set_val = ef_str
             elif model_changed:
-                resolved_ef = resolve_family_effort(self.orchestrator.config.model, None, self.discovered_models)
-                for tc in target_ctxs:
-                    tc.effort = resolved_ef
-                self.orchestrator.default_effort = resolved_ef
-                settings_patch["default_effort"] = resolved_ef
+                resolved_ef = resolve_family_effort(target_ctx.model, None, self.discovered_models)
+                target_ctx.effort = resolved_ef
+                if update_globals:
+                    self.orchestrator.default_effort = resolved_ef
+                    settings_patch["default_effort"] = resolved_ef
             if data.get("workspace"):
                 target = Path(os.path.expanduser(str(data["workspace"]))).resolve()
                 if target.is_dir():
-                    for tc in target_ctxs:
-                        tc.workspace = str(target)
-                    cid = self.orchestrator.config.conversation_id
-                    if cid:
-                        self.storage.update_conversation_workspace(cid, str(target))
-            if settings_patch or effort_cleared or effort_set_val:
+                    target_ctx.workspace = str(target)
+                    if target_cid:
+                        self.storage.update_conversation_workspace(target_cid, str(target))
+            if settings_patch or effort_cleared or effort_set_val or target_cid:
                 def _mut_cfg(cur: dict[str, Any]) -> None:
                     cur.update(settings_patch)
-                    if base_id and (effort_set_val or effort_cleared):
+                    if target_cid:
+                        _set_session_config_entry(
+                            cur,
+                            target_cid,
+                            model=target_ctx.model,
+                            mode=target_ctx.mode,
+                            effort=target_ctx.effort,
+                        )
+                    if update_globals and base_id and (effort_set_val or effort_cleared):
                         m_eff = dict(cur.get("model_efforts") or {})
                         if effort_set_val:
                             m_eff[base_id] = effort_set_val
@@ -14867,17 +15052,18 @@ class AgyWebServer:
                 updated_settings = update_app_settings(_mut_cfg)
             else:
                 updated_settings = load_app_settings()
-            branch = get_git_branch(self.orchestrator.config.workspace)
+            branch = get_git_branch(target_ctx.workspace)
             await self.broadcast(
                 {
                     "type": "config_updated",
+                    "conversation_id": target_cid or "",
                     "config": {
-                        "conversation_id": self.orchestrator.config.conversation_id,
-                        "model": self.orchestrator.config.model,
-                        "mode": self.orchestrator.config.mode,
-                        "effort": self.orchestrator.config.effort,
+                        "conversation_id": target_cid or "",
+                        "model": target_ctx.model,
+                        "mode": target_ctx.mode,
+                        "effort": target_ctx.effort,
                         "model_efforts": updated_settings.get("model_efforts", {}),
-                        "workspace": self.orchestrator.config.workspace,
+                        "workspace": target_ctx.workspace,
                         "git_branch": branch,
                     },
                 }
@@ -15196,11 +15382,11 @@ class AgyWebServer:
                 new_session = self.storage.branch_conversation(orig_cid, branch_name)
                 new_cid = new_session["conversation_id"]
 
-                orig_ctx = self.orchestrator._sessions.get(orig_cid) or cfg
-                def_model, def_mode, def_effort = self.orchestrator._active_view_defaults()
+                orig_ctx = self.orchestrator._sessions.get(orig_cid)
+                def_model, def_mode, def_effort = self.orchestrator._global_defaults()
                 branch_model = orig_ctx.model if (orig_ctx and orig_ctx.model) else def_model
                 branch_mode = orig_ctx.mode if (orig_ctx and orig_ctx.mode) else def_mode
-                branch_effort = orig_ctx.effort if (orig_ctx and orig_ctx.effort) else def_effort
+                branch_effort = orig_ctx.effort if orig_ctx is not None else def_effort
                 branch_ws = orig_ctx.workspace if (orig_ctx and orig_ctx.workspace) else self.default_workspace
 
                 ctx = self.orchestrator.get_or_create_context(
@@ -15210,6 +15396,7 @@ class AgyWebServer:
                     mode=branch_mode,
                     effort=branch_effort,
                 )
+                save_persisted_session_config(new_cid, model=ctx.model, mode=ctx.mode, effort=ctx.effort)
                 # Clear any task completion queues and feedback timers for the new branch
                 self.orchestrator._pop_pending_task_completions(new_cid)
                 matching_timers = [k for k in self.orchestrator._pending_task_timers if cid_matches(k, new_cid)]
@@ -15221,6 +15408,7 @@ class AgyWebServer:
                 history = self.storage.load_transcript(new_cid)
                 meta = self.storage.get_conversation_meta(new_cid)
                 branch = get_git_branch(ctx.workspace)
+                branch_model_efforts = load_app_settings().get("model_efforts", {})
                 await self.broadcast(
                     {
                         "type": "session_history",
@@ -15236,6 +15424,7 @@ class AgyWebServer:
                             "model": ctx.model,
                             "mode": ctx.mode,
                             "effort": ctx.effort,
+                            "model_efforts": branch_model_efforts,
                             "workspace": ctx.workspace,
                             "git_branch": branch,
                         },
@@ -15251,6 +15440,7 @@ class AgyWebServer:
                             "model": ctx.model,
                             "mode": ctx.mode,
                             "effort": ctx.effort,
+                            "model_efforts": branch_model_efforts,
                             "workspace": ctx.workspace,
                             "git_branch": branch,
                         },
@@ -15281,11 +15471,17 @@ class AgyWebServer:
                 self.discovered_models = await self.discover_models()
                 self.orchestrator.discovered_models = self.discovered_models
             if arg:
-                active_cid = self.orchestrator.active_view_cid or cfg.conversation_id
-                active_ctx = self.orchestrator._sessions.get(active_cid) if active_cid else self.orchestrator.draft_context
-                target_ctxs = [cfg]
-                if active_ctx is not None and active_ctx is not cfg:
-                    target_ctxs.append(active_ctx)
+                target_cid = (
+                    str(self.orchestrator.active_view_cid).strip()
+                    if _is_valid_session_cid(self.orchestrator.active_view_cid)
+                    else None
+                )
+                target_ctx = (
+                    self.orchestrator.get_or_create_context(target_cid)
+                    if target_cid
+                    else self.orchestrator.draft_context
+                )
+                update_globals = (target_cid is None) or (self.orchestrator.default_model is None)
                 clean_arg = arg.strip()
                 explicit_ef: Optional[str] = None
                 for ef in VALID_EFFORTS:
@@ -15294,16 +15490,25 @@ class AgyWebServer:
                         clean_arg = clean_arg[: -len(f"-{ef}")]
                         break
                 resolved_ef = resolve_family_effort(clean_arg, explicit_ef, self.discovered_models)
-                for tc in target_ctxs:
-                    tc.model = clean_arg
-                    tc.effort = resolved_ef
-                self.orchestrator.default_model = clean_arg
-                self.orchestrator.default_effort = resolved_ef
+                target_ctx.model = clean_arg
+                target_ctx.effort = resolved_ef
+                if update_globals:
+                    self.orchestrator.default_model = clean_arg
+                    self.orchestrator.default_effort = resolved_ef
 
                 def _mut_model(cur: dict[str, Any]) -> None:
-                    cur["default_model"] = clean_arg
-                    cur["default_effort"] = resolved_ef
-                    if explicit_ef and resolved_ef == explicit_ef and clean_arg:
+                    if update_globals:
+                        cur["default_model"] = clean_arg
+                        cur["default_effort"] = resolved_ef
+                    if target_cid:
+                        _set_session_config_entry(
+                            cur,
+                            target_cid,
+                            model=target_ctx.model,
+                            mode=target_ctx.mode,
+                            effort=target_ctx.effort,
+                        )
+                    if update_globals and explicit_ef and resolved_ef == explicit_ef and clean_arg:
                         m_eff = dict(cur.get("model_efforts") or {})
                         m_eff[clean_arg] = explicit_ef
                         cur["model_efforts"] = m_eff
@@ -15311,13 +15516,14 @@ class AgyWebServer:
                 await self.broadcast(
                     {
                         "type": "config_updated",
+                        "conversation_id": target_cid or "",
                         "config": {
-                            "conversation_id": cfg.conversation_id,
-                            "model": cfg.model,
-                            "mode": cfg.mode,
-                            "effort": cfg.effort,
+                            "conversation_id": target_cid or "",
+                            "model": target_ctx.model,
+                            "mode": target_ctx.mode,
+                            "effort": target_ctx.effort,
                             "model_efforts": updated_settings.get("model_efforts", {}),
-                            "workspace": cfg.workspace,
+                            "workspace": target_ctx.workspace,
                         },
                     }
                 )
@@ -15325,7 +15531,7 @@ class AgyWebServer:
                     {
                         "type": "system_card",
                         "title": "Model Switched",
-                        "markdown": f"Active model set to **`{cfg.model}`** (Effort: `{cfg.effort or 'default'}`).",
+                        "markdown": f"Active model set to **`{target_ctx.model}`** (Effort: `{target_ctx.effort or 'default'}`).",
                         "level": "info",
                     }
                 )
@@ -15354,28 +15560,53 @@ class AgyWebServer:
 
         if cmd == "/mode":
             mode_arg = arg.strip().lower()
+            target_cid = (
+                str(self.orchestrator.active_view_cid).strip()
+                if _is_valid_session_cid(self.orchestrator.active_view_cid)
+                else None
+            )
+            target_ctx = (
+                self.orchestrator.get_or_create_context(target_cid)
+                if target_cid
+                else self.orchestrator.draft_context
+            )
+            update_globals = (target_cid is None) or (self.orchestrator.default_model is None)
             if mode_arg in ("default", "accept-edits", "plan"):
-                cfg.mode = mode_arg
-                self.orchestrator.default_mode = mode_arg
+                target_ctx.mode = mode_arg
+                if update_globals:
+                    self.orchestrator.default_mode = mode_arg
             elif mode_arg in ("auto", "standard"):
-                cfg.mode = "default"
-                self.orchestrator.default_mode = "default"
+                target_ctx.mode = "default"
+                if update_globals:
+                    self.orchestrator.default_mode = "default"
             if mode_arg in ("default", "accept-edits", "plan", "auto", "standard"):
-                save_app_settings({"default_mode": cfg.mode})
+                def _mut_mode(cur: dict[str, Any]) -> None:
+                    if update_globals:
+                        cur["default_mode"] = target_ctx.mode
+                    if target_cid:
+                        _set_session_config_entry(
+                            cur,
+                            target_cid,
+                            model=target_ctx.model,
+                            mode=target_ctx.mode,
+                            effort=target_ctx.effort,
+                        )
+                update_app_settings(_mut_mode)
                 await self.broadcast(
                     {
                         "type": "config_updated",
+                        "conversation_id": target_cid or "",
                         "config": {
-                            "conversation_id": cfg.conversation_id,
-                            "model": cfg.model,
-                            "mode": cfg.mode,
-                            "effort": cfg.effort,
-                            "workspace": cfg.workspace,
+                            "conversation_id": target_cid or "",
+                            "model": target_ctx.model,
+                            "mode": target_ctx.mode,
+                            "effort": target_ctx.effort,
+                            "workspace": target_ctx.workspace,
                         },
                     }
                 )
             md = (
-                f"**Active Execution Mode:** `{cfg.mode}`\n\n"
+                f"**Active Execution Mode:** `{target_ctx.mode}`\n\n"
                 "- `default`: Standard execution with automatic tool permissions\n"
                 "- `accept-edits`: Automatically apply file edits in workspace\n"
                 "- `plan`: Architectural planning & read-only analysis mode"
@@ -15387,35 +15618,50 @@ class AgyWebServer:
 
         if cmd == "/effort":
             arg_l = (arg or "").strip().lower()
-            base_id = _normalize_base_model(cfg.model)
-            active_cid = self.orchestrator.active_view_cid or cfg.conversation_id
-            active_ctx = self.orchestrator._sessions.get(active_cid) if active_cid else self.orchestrator.draft_context
-            target_ctxs = [cfg]
-            if active_ctx is not None and active_ctx is not cfg:
-                target_ctxs.append(active_ctx)
+            target_cid = (
+                str(self.orchestrator.active_view_cid).strip()
+                if _is_valid_session_cid(self.orchestrator.active_view_cid)
+                else None
+            )
+            target_ctx = (
+                self.orchestrator.get_or_create_context(target_cid)
+                if target_cid
+                else self.orchestrator.draft_context
+            )
+            update_globals = (target_cid is None) or (self.orchestrator.default_model is None)
+            base_id = _normalize_base_model(target_ctx.model)
             updated_effort = False
             effort_set_val: Optional[str] = None
             effort_cleared = False
             if arg_l in VALID_EFFORTS:
-                for tc in target_ctxs:
-                    tc.effort = arg_l
-                    tc.model = base_id
-                self.orchestrator.default_effort = arg_l
-                self.orchestrator.default_model = base_id
+                target_ctx.effort = arg_l
+                target_ctx.model = base_id
+                if update_globals:
+                    self.orchestrator.default_effort = arg_l
+                    self.orchestrator.default_model = base_id
                 effort_set_val = arg_l
                 updated_effort = True
             elif arg_l in ("default", "reset", "auto"):
-                for tc in target_ctxs:
-                    tc.effort = None
-                self.orchestrator.default_effort = None
+                target_ctx.effort = None
+                if update_globals:
+                    self.orchestrator.default_effort = None
                 effort_cleared = True
                 updated_effort = True
             if updated_effort:
                 def _mut_effort(cur: dict[str, Any]) -> None:
-                    cur["default_effort"] = effort_set_val
-                    if effort_set_val:
-                        cur["default_model"] = base_id
-                    if base_id and (effort_set_val or effort_cleared):
+                    if update_globals:
+                        cur["default_effort"] = effort_set_val
+                        if effort_set_val:
+                            cur["default_model"] = base_id
+                    if target_cid:
+                        _set_session_config_entry(
+                            cur,
+                            target_cid,
+                            model=target_ctx.model,
+                            mode=target_ctx.mode,
+                            effort=target_ctx.effort,
+                        )
+                    if update_globals and base_id and (effort_set_val or effort_cleared):
                         m_eff = dict(cur.get("model_efforts") or {})
                         if effort_set_val:
                             m_eff[base_id] = effort_set_val
@@ -15426,20 +15672,21 @@ class AgyWebServer:
                 await self.broadcast(
                     {
                         "type": "config_updated",
+                        "conversation_id": target_cid or "",
                         "config": {
-                            "conversation_id": cfg.conversation_id,
-                            "model": cfg.model,
-                            "mode": cfg.mode,
-                            "effort": cfg.effort,
+                            "conversation_id": target_cid or "",
+                            "model": target_ctx.model,
+                            "mode": target_ctx.mode,
+                            "effort": target_ctx.effort,
                             "model_efforts": updated_settings.get("model_efforts", {}),
-                            "workspace": cfg.workspace,
+                            "workspace": target_ctx.workspace,
                         },
                     }
                 )
             model_meta = next((m for m in self.discovered_models if m.get("id") == base_id), None)
             avail = (model_meta.get("supported_efforts") if model_meta else None) or VALID_EFFORTS
             avail_str = " | ".join(f"`{e}`" for e in avail)
-            active_str = cfg.effort or "default"
+            active_str = target_ctx.effort or "default"
             await self.broadcast(
                 {
                     "type": "system_card",
