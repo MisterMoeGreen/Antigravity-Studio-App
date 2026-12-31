@@ -7672,6 +7672,7 @@
               authenticated: !!msg.authenticated,
               email: msg.email || null,
               auth_method: msg.auth_method || null,
+              api_key_auth: !!msg.api_key_auth,
             };
             renderAccountView();
             break;
@@ -10306,6 +10307,7 @@
         navigateSettingsView('viewSettingsMenu');
         // Initial data sync
         sendWs({ type: 'get_account_status' });
+        sendWs({ type: 'get_storage_status' });
         sendWs({ type: 'get_user_prompt' });
         sendWs({ type: 'list_ssh_keys' });
         sendWs({ type: 'list_api_keys' });
@@ -10428,27 +10430,36 @@
       function renderAccountView() {
         const acct = state.account || {};
         const authed = !!(acct.authenticated || state.isAuthenticated);
+        const apiKeyActive = !authed && !!acct.api_key_auth;
         const email = acct.email || '';
         const methodLabel = formatAuthMethodLabel(acct.auth_method);
 
         if (settingsAccountMenuDesc) {
           settingsAccountMenuDesc.textContent = authed
             ? (email || 'Signed in with Google')
-            : 'Not signed in';
+            : (apiKeyActive ? 'API Key / ADC active' : 'Not signed in');
         }
         if (accountEmailText) {
           accountEmailText.textContent = authed
             ? (email || 'Google Account')
-            : 'Not Signed In';
+            : (apiKeyActive ? 'API Key / ADC Mode' : 'Not Signed In');
         }
         if (accountMethodText) {
           accountMethodText.textContent = authed
             ? methodLabel
-            : 'No active Google OAuth session';
+            : (apiKeyActive ? 'Using GEMINI_API_KEY / ADC (no Google OAuth)' : 'No active Google OAuth session');
         }
         if (accountStatusBadge) {
-          accountStatusBadge.textContent = authed ? 'Signed In' : 'Not Signed In';
-          accountStatusBadge.className = `account-status-pill ${authed ? 'authenticated' : 'unauthenticated'}`;
+          if (authed) {
+            accountStatusBadge.textContent = 'Signed In';
+            accountStatusBadge.className = 'account-status-pill authenticated';
+          } else if (apiKeyActive) {
+            accountStatusBadge.textContent = 'API Key Active';
+            accountStatusBadge.className = 'account-status-pill authenticated';
+          } else {
+            accountStatusBadge.textContent = 'Not Signed In';
+            accountStatusBadge.className = 'account-status-pill unauthenticated';
+          }
         }
         if (accountSignedInActions) {
           accountSignedInActions.style.display = authed ? 'flex' : 'none';
@@ -12212,16 +12223,20 @@
       const btnLoadDiskInventory = document.getElementById('btnLoadDiskInventory');
       const diskInventoryList = document.getElementById('diskInventoryList');
 
+      let lastPrecompactBackupCount = 0;
+
       function renderPrecompactBackups(backups) {
         if (!precompactBackupsList) return;
-        if (!Array.isArray(backups) || backups.length === 0) {
+        const list = Array.isArray(backups) ? backups : [];
+        lastPrecompactBackupCount = list.length;
+        if (list.length === 0) {
           precompactBackupsList.innerHTML = '';
           if (btnDeleteAllCompactBackups) btnDeleteAllCompactBackups.disabled = true;
           return;
         }
         if (btnDeleteAllCompactBackups) btnDeleteAllCompactBackups.disabled = false;
-        precompactBackupsList.innerHTML = `<div style="font-size:11px;font-weight:700;color:var(--text-tertiary);margin-top:4px;">PRE-COMPACT BACKUPS (${backups.length})</div>` +
-          backups.map(b => `
+        precompactBackupsList.innerHTML = `<div style="font-size:11px;font-weight:700;color:var(--text-tertiary);margin-top:4px;">PRE-COMPACT BACKUPS (${list.length})</div>` +
+          list.map(b => `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-subtle);">
               <div style="min-width:0;flex:1;">
                 <div style="font-size:12.5px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(b.title || b.conversation_id)}</div>
@@ -12266,11 +12281,21 @@
 
       function handleCompactResult(msg) {
         if (btnRunCompact) { btnRunCompact.disabled = false; btnRunCompact.textContent = 'Compact DBs'; }
-        if (btnDeleteAllCompactBackups) btnDeleteAllCompactBackups.textContent = 'Delete Compaction Backups';
+        if (btnPressureCompactNow) { btnPressureCompactNow.disabled = false; btnPressureCompactNow.textContent = 'Compact Now'; }
+        if (btnDeleteAllCompactBackups) {
+          btnDeleteAllCompactBackups.textContent = 'Delete Compaction Backups';
+          const okDeleteAll = !!(msg && msg.success && msg.action === 'delete_backups');
+          btnDeleteAllCompactBackups.disabled = okDeleteAll || lastPrecompactBackupCount === 0;
+        }
         if (msg && msg.success) {
           showToast(msg.message || 'Compaction action complete');
           if (msg.action === 'compact' && compactPreviewBox) compactPreviewBox.style.display = 'none';
         } else {
+          if (precompactBackupsList) {
+            precompactBackupsList.querySelectorAll('.btn-restore-compact').forEach(btn => {
+              btn.disabled = false;
+            });
+          }
           showToast((msg && msg.message) || 'Compaction action failed', 'error');
         }
       }
@@ -12371,11 +12396,14 @@
         btnRunCompact.addEventListener('click', () => {
           btnRunCompact.disabled = true;
           btnRunCompact.textContent = 'Compacting...';
+          if (btnPressureCompactNow) { btnPressureCompactNow.disabled = true; btnPressureCompactNow.textContent = 'Compacting...'; }
           sendWs({ type: 'run_conversations_compact' });
         });
       }
       if (btnPressureCompactNow) {
         btnPressureCompactNow.addEventListener('click', () => {
+          btnPressureCompactNow.disabled = true;
+          btnPressureCompactNow.textContent = 'Compacting...';
           if (btnRunCompact) { btnRunCompact.disabled = true; btnRunCompact.textContent = 'Compacting...'; }
           sendWs({ type: 'run_conversations_compact' });
         });
