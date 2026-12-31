@@ -4267,11 +4267,8 @@
               <svg class="fa-icon" viewBox="0 0 512 512" aria-hidden="true" focusable="false"><path fill="currentColor" d="M0 96C0 60.7 28.7 32 64 32l384 0c35.3 0 64 28.7 64 64l0 192c0 35.3-28.7 64-64 64L64 352c-35.3 0-64-28.7-64-64L0 96zm64 256l384 0c35.3 0 64 28.7 64 64l0 32c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64l0-32c0-35.3 28.7-64 64-64zM368 440a24 24 0 1 0 0-48 24 24 0 1 0 0 48zm48-24a24 24 0 1 0 48 0 24 24 0 1 0 -48 0z"/></svg>
             </div>
             <div class="settings-menu-info">
-              <div class="settings-menu-title" style="display:flex;align-items:center;gap:6px;">
-                <span>Storage &amp; Cleanup</span>
-                <span id="settingsStoragePressureBadge" style="display:none;font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;background:rgba(245,158,11,0.18);color:#f59e0b;border:1px solid rgba(245,158,11,0.4);">HIGH</span>
-              </div>
-              <div class="settings-menu-desc">App disk usage, compaction &amp; auto-retention</div>
+              <div class="settings-menu-title">Storage &amp; Cleanup</div>
+              <div class="settings-menu-desc">App disk usage &amp; auto-retention</div>
             </div>
             <svg class="settings-menu-chevron fa-icon" viewBox="0 0 320 512" aria-hidden="true" focusable="false"><path fill="currentColor" d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg>
           </div>
@@ -4677,14 +4674,6 @@
       <div class="subview-body" style="padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));display:flex;flex-direction:column;gap:12px;">
         <div class="settings-info-banner" id="storageTotalBanner">
           App Files Total: <span id="storageTotalSize">Calculating...</span>
-        </div>
-
-        <div id="storagePressureBanner" style="display:none;padding:12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);flex-direction:column;gap:8px;">
-          <div style="font-size:13px;font-weight:700;color:#f59e0b;">Storage Pressure Warning</div>
-          <div id="storagePressureText" style="font-size:12px;color:var(--text-primary);line-height:1.4;">Conversations, backups, brain artifacts, and uploads exceed 1.5 GB.</div>
-          <div style="display:flex;gap:8px;">
-            <button class="subview-action-btn primary" id="btnPressureAutoDelete" style="flex:1;min-height:44px;touch-action:manipulation;">Configure Auto-Delete</button>
-          </div>
         </div>
 
         <div class="settings-card" style="padding:12px;background:var(--bg-secondary);border:1px solid var(--border-subtle);border-radius:10px;display:flex;flex-direction:column;gap:8px;">
@@ -10267,7 +10256,6 @@
         navigateSettingsView('viewSettingsMenu');
         // Initial data sync
         sendWs({ type: 'get_account_status' });
-        sendWs({ type: 'get_storage_status' });
         sendWs({ type: 'get_user_prompt' });
         sendWs({ type: 'list_ssh_keys' });
         sendWs({ type: 'list_api_keys' });
@@ -12054,9 +12042,6 @@
           const cats = data.categories;
           const rows = [
             ['Conversations DBs', cats.conversations_db_mb],
-            ...(Number(cats.conversations_precompact_mb) > 0
-              ? [['Pre-Compact Backups', cats.conversations_precompact_mb]]
-              : []),
             ['Brain & Artifacts', cats.brain_mb],
             ['Uploads', cats.uploads_mb],
             ['Logs & MCP Binaries', cats.logs_mcp_mb],
@@ -12071,15 +12056,6 @@
               <span style="font-family:var(--font-mono);font-weight:600;color:var(--text-primary);">${formatStorageMb(mb)}</span>
             </div>
           `).join('');
-        }
-        const pressureBanner = document.getElementById('storagePressureBanner');
-        const pressureBadge = document.getElementById('settingsStoragePressureBadge');
-        const pressureText = document.getElementById('storagePressureText');
-        const isPressure = !!data.pressure_warning;
-        if (pressureBanner) pressureBanner.style.display = isPressure ? 'flex' : 'none';
-        if (pressureBadge) pressureBadge.style.display = isPressure ? 'inline-flex' : 'none';
-        if (pressureText && isPressure) {
-          pressureText.textContent = `Conversation data (${formatStorageMb(data.conversation_storage_total_mb)}) exceeds ${formatStorageMb(data.pressure_threshold_mb || 1536)}. Enable Auto-Delete Old Conversations below or clean caches to free space.`;
         }
         if (data.retention) {
           const chkDel = document.getElementById('chkAutoDeleteEnabled');
@@ -12161,7 +12137,6 @@
       }
 
       // Optional Auto-Delete Old Conversations & Disk Inventory
-      const btnPressureAutoDelete = document.getElementById('btnPressureAutoDelete');
       const chkAutoDeleteEnabled = document.getElementById('chkAutoDeleteEnabled');
       const autoDeleteDaysRow = document.getElementById('autoDeleteDaysRow');
       const inputAutoDeleteDays = document.getElementById('inputAutoDeleteDays');
@@ -12212,12 +12187,6 @@
         showToast(enabled ? `Auto-delete enabled (older than ${days} day${days === 1 ? '' : 's'})` : 'Auto-delete disabled');
       }
 
-      if (btnPressureAutoDelete) {
-        btnPressureAutoDelete.addEventListener('click', () => {
-          const card = document.getElementById('storageAutoDeleteCard');
-          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        });
-      }
       if (chkAutoDeleteEnabled) {
         chkAutoDeleteEnabled.addEventListener('change', saveAutoDeletePolicy);
       }

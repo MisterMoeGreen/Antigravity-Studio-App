@@ -7,7 +7,7 @@ Because Antigravity Studio `v1.10.0` raises its engine floor to **`agy >= 1.6.6`
 2. **Native shell auth subcommands** (`agy login --no-browser`, `agy login --status`, `agy logout`, `1.5.28` + `1.6.7`) — retire ~260 lines of fragile TUI PTY scraping.
 3. **Native ACP `session/fork` & per-turn forking** (`1.5.12`, `1.5.23`, `1.5.28`) — retire manual SQLite online backup + `shutil.copytree(brain)`.
 4. **Native quota & live context telemetry** (`agy usage --json`, ACP `/usage`, ACP context usage notifications, `1.5.8`, `1.5.22`, `1.5.31`, `1.6.5`) — retire `agy -p /usage` subprocess turns and hardcoded context limits.
-5. **Native conversation compaction & cleanup** (`agy conversations list/compact/clean`, `1.5.19`, `1.5.20`, optional `1.6.7` filters) — mitigate `1.5.15`'s removal of the 500-conversation cap.
+5. **Native conversation disk inventory & guarded auto-delete** (`agy conversations list/clean`, `1.5.19`, `1.5.20`) — mitigate `1.5.15`'s removal of the 500-conversation cap cleanly without cluttering the mobile UI.
 6. **Streamlined background-task tracking** (`1.5.10`, `1.5.15`, `1.5.28`) — reduce `/proc` polling overhead while keeping explicit user-stop control.
 
 > **Architectural Decision (from User Interview Q5):** AgyStudio **stays on single-process `agy acp`** rather than migrating to `agy server` + `ConversationService`. This preserves single-daemon RAM efficiency on Android, supports all auth modes (`OAuth`, `GEMINI_API_KEY`, `AGY_ADC_AUTH`), and avoids running two Go language-server processes simultaneously.
@@ -23,7 +23,7 @@ flowchart LR
         L2["Login -> PTY scrape color scheme,\nToS, and login method menu"]
         L3["Branch -> sqlite3.backup() +\nshutil.copytree(brain)"]
         L4["Quota -> agy -p /usage turn\nContext -> scan transcript.jsonl"]
-        L5["Storage -> custom orphan sweep\n(no DB compaction)"]
+        L5["Storage -> custom orphan sweep\n(no conversation inventory or auto-delete)"]
     end
 
     subgraph Optimized ["v1.10.0 (Baseline agy >= 1.6.6)"]
@@ -31,7 +31,7 @@ flowchart LR
         O2["agy login --no-browser /\nagy login --status / agy logout"]
         O3["ACP session/fork (+ messageId\nfor per-turn branch)"]
         O4["agy usage --json + ACP /usage\n+ live ACP context notifications"]
-        O5["agy conversations compact &\nclean (guarded by active/pin/star)"]
+        O5["agy conversations list & guarded\nauto-delete (active/pin/star safe)"]
     end
 
     L1 --> O1
@@ -197,35 +197,30 @@ When the user runs `/usage` in an active, **idle** ACP chat session (`not ctx.tu
 
 ---
 
-### 3.5 Native Conversation Compaction, Pre-Compact Backup Expiry & Unbounded Storage Control (`agy 1.5.15`, `1.5.19`, `1.5.20`, `1.6.7`)
+### 3.5 Native Conversation Disk Inventory & Optional Guarded Auto-Delete (`agy 1.5.15`, `1.5.19`, `1.5.20`)
 
 #### 3.5.1 Why Critical on `>= 1.5.15`
-`agy 1.5.15` removed automatic pruning of older conversations beyond 500, so phone storage grows unbounded (`conversations/*.db` + `brain/<cid>/` easily exceeding 1+ GB across ~50–60 sessions) unless actively compacted, expired, and bounded. Moreover, `agy conversations compact --yes` saves full pre-compact originals in `~/.gemini/antigravity-cli/conversations_precompact/` indefinitely until explicitly deleted — so running auto-compaction *without* expiring old backups would actually **increase** total disk usage instead of reclaiming space.
+`agy 1.5.15` removed automatic pruning of older conversations beyond 500, so phone storage can grow unbounded (`conversations/*.db` + `brain/<cid>/`) unless users have visibility into per-conversation disk usage and an optional, safe way to automatically prune stale inactive sessions.
 
-#### 3.5.2 CLI Integration & Automated Storage Control in **Settings → Storage & Cleanup** (`server.py:3978-4550`)
-Guard all operations under `STORAGE_CLEANUP_LOCK` and pass active session IDs + pinned/starred IDs (`conversation_org` from Spec 03 Feature 5) as exclusions (`ARCH-V110-06`).
+#### 3.5.2 CLI Integration & Automated Storage Control in **Settings → Storage & Cleanup** (`server.py`)
+Guard all cleanup operations under `STORAGE_CLEANUP_LOCK` and exclude active session IDs + pinned/starred IDs (`conversation_org` from Spec 03 Feature 5) + `<10m` modified chats (`ARCH-V110-06`).
 
 1. **Full disk inventory & separate storage breakdown (`agy conversations list --limit 0 --sort size`):**
-   - Run via `asyncio.create_subprocess_exec` with `_clean_glibc_env()` and 10s timeout.
-   - Note: `agy conversations list/compact/clean` do not advertise `--json` in `1.5.26`; capture exact `repr(stdout)` on `1.6.6`/`1.6.7` in Phase 0 (`ARGON-09`) before implementing output parsers (using `--json` if added in `1.6.6+`, otherwise parsing exact table format supplemented by `conversation_summaries.db` + `CONVERSATIONS_DIR` file stats).
-   - Expose separate telemetry in `get_storage_status_sync()` and **Settings → Storage & Cleanup** for: `conversations/*.db`, `conversations_precompact/` backups, `brain/` artifacts/logs, and `uploads/`, plus per-conversation DB size.
-2. **Idle DB compaction & automatic pre-compact backup expiry (`agy conversations compact`):**
-   - Preview: `agy conversations compact --dry-run` (returns reclaimable estimate).
-   - Execute: `agy conversations compact --yes` (skips active sessions and `<10m` modified chats; keeps originals in `conversations_precompact/` as backups for safety).
-   - Manual controls: **Compact Conversation DBs**, **Restore Backup (`--undo <id>`)**, **Delete Compaction Backups (`--delete-backups --yes`)**.
-   - **Auto-Compact + Backup Expiry (Default ON, zero history loss):** Inside the 6-hour idle-gated automated cleanup loop (when `not orchestrator.is_running`), run `agy conversations compact --yes` **and** automatically expire pre-compact backups in `conversations_precompact/` older than **7 days** (via `agy conversations compact --delete-backups --yes <aged_ids>` or safe aged-file deletion), ensuring compaction genuinely shrinks storage on disk.
-3. **Ghost / empty-stub sweeping inside `run_storage_cleanup_sync()`:**
-   - Extend `run_storage_cleanup_sync()` (`server.py:4262-4278`) to sweep stale empty `brain/<cid>` stub directories (missing `.db` and missing `transcript.jsonl`) and aged (`>= 10m`) zero-step zero-time `.db` shells + their dead `conversation_summaries.db` rows (Spec 01 `§3.6`), rather than skipping them whenever a stale summary row still exists.
-4. **Configurable Auto-Retention Policy & Storage Pressure Warning (`app_settings.json["storage_retention"]`):**
-   - Because `agy >= 1.5.15` no longer auto-prunes old conversations at 500, add a **Conversation Retention** section in **Settings → Storage & Cleanup** (saved under `APP_SETTINGS_LOCK`):
-     - **Auto-Compact Idle DBs** toggle (default **ON**, + 7-day pre-compact backup expiry).
-     - **Auto-Clean Old Conversations** selector (default **Off** for user safety; options: `Off`, `Older than 30d`, `Older than 60d`, `Older than 90d`) paired with **"Always keep at least N recent"** (default `50`). When enabled, runs inside the 6-hour idle loop using the **same explicit-ID guard** below (never touching active, pinned, starred, or `<10m` modified chats).
-     - **Storage Pressure Banner:** Display a compact non-intrusive warning in Settings / Storage when `conversations + conversations_precompact + brain + uploads` exceeds `1.5 GB`, offering 1-tap **Compact Now** or **Review Old Chats**.
-5. **Subagent-aware manual retention cleanup (`agy conversations clean` — Explicit-ID Guard):**
+   - Run via `asyncio.create_subprocess_exec` with `_clean_cli_subprocess_env()` and 15s timeout.
+   - Parse the fixed-column stdout table (verified in Phase 0 `ARGON-09`), supplemented by `CONVERSATIONS_DIR` `.db` file stats and protection badges (`active` / `pinned` / `starred` / `recent`).
+   - Expose separate telemetry in `get_storage_status_sync()` and **Settings → Storage & Cleanup** for: **Conversations DBs**, **Brain & Artifacts**, **Uploads**, and **Logs & MCP Binaries** (alongside Container Packages, Build & Tool Caches, CLI Runtime & Android SDK, and Other App Data).
+2. **Ghost / empty-stub sweeping inside `run_storage_cleanup_sync()`:**
+   - Extend `run_storage_cleanup_sync()` to sweep stale empty `brain/<cid>` stub directories (missing `.db` and missing `transcript.jsonl`) and aged (`>= 10m`) zero-step zero-time `.db` shells + their dead `conversation_summaries.db` rows (Spec 01 `§3.6`), rather than skipping them whenever a stale summary row still exists.
+3. **Optional Auto-Delete Old Conversations (`app_settings.json["storage_retention"]`):**
+   - Provide a single streamlined **Auto-Delete Old Conversations** card in **Settings → Storage & Cleanup** (saved atomically under `APP_SETTINGS_LOCK`):
+     - **Toggle** (default **Off** for user safety).
+     - **Days input** (`1–365`, default `30`), revealed when toggled On.
+     - **5-minute policy edit grace window (`AUTO_DELETE_POLICY_GRACE_SEC = 300s`):** Records `updated_at` whenever the policy is saved so toggling On and editing the day threshold never races the background cleanup loop.
+     - Runs independently of cache auto-cleanup on its own 6-hour idle schedule (`last_auto_delete_at`, skipping whenever a turn, build, or `apk` operation is active).
+4. **Explicit-ID Guarded Deletion (`agy conversations clean` — `ARCH-V110-06`):**
    - **CRITICAL (`ARCH-V110-06`):** `agy conversations clean` accepts `[flags] [id...]` and has **NO `--exclude` flag**. Furthermore, AgyStudio stores Pin/Star metadata in `app_settings.json["conversation_org"]` (Spec 03 Feature 5), which `agy`'s own DB guards cannot read even on `1.6.7+`.
    - Therefore, **on both `1.6.6` and `1.6.7+`**, **NEVER** run `agy conversations clean --older-than ... --yes` blindly!
-   - Instead: (1) resolve candidate IDs via `agy conversations clean --dry-run <user_criteria>` (or DB/disk filter), (2) subtract all active `_sessions`, `conversation_org.pinned`, `conversation_org.starred`, and any conversation modified within the last 10 minutes inside `server.py`, (3) present the exact vetted preview list to the user, and (4) upon confirmation, invoke `agy conversations clean --yes <id1> <id2> ...` in bounded chunks (e.g., `<= 50` IDs per call to stay far below `ARG_MAX`).
-   - **Conditional `1.6.7` support:** detect installed engine version via `get_engine_status()`; if `>= 1.6.7`, expose optional `--hidden` (workflow workers) and `--agent` filters during candidate discovery (`--dry-run`), while still enforcing the explicit-ID exclusion filter in `server.py` before passing IDs to `--yes`.
+   - Instead: (1) resolve candidate IDs via `agy conversations clean --dry-run --older-than <N>d`, (2) subtract all active `_sessions`, `conversation_org.pinned`, `conversation_org.starred`, and any conversation modified within the last 10 minutes inside `server.py`, (3) evict any vetted idle sessions still open in `_acp_sessions` via `close_acp_session()`, and (4) invoke `agy conversations clean --yes <id1> <id2> ...` in bounded chunks (`<= 50` IDs per call to stay far below `ARG_MAX`), cleaning up `session_workspaces`, `session_configs`, `_sessions`, and transient summaries afterward.
    - Keep existing Gradle, npm, APK, log, duplicate MCP binary, and WAL pruning logic in `run_storage_cleanup_sync()`.
 
 ---
@@ -244,7 +239,7 @@ Guard all operations under `STORAGE_CLEANUP_LOCK` and pass active session IDs + 
 - **Subprocess safety:** Pass argument lists to `create_subprocess_exec` (never `shell=True`), strip `LD_PRELOAD` via `_clean_glibc_env()`, scrub internal tokens (`AGY_AUTH_TOKEN`, `AGY_MASTER_KEY`, `AGY_VAULT_PORT`), and enforce strict timeouts (`5s`–`30s`).
 - **Temp auth HOME (`ARCH-V110-05`):** Always create on internal ext4 (`TMP_DIR`), mode `0o700`, and zero-fill/remove in `finally:`.
 - **Single-process RAM budget:** Eliminating daemon restarts and avoiding `agy server` keeps Go runtime RSS bounded (`GOMAXPROCS=4` default in `agy >= 1.5.28`).
-- **Storage lock (`ARCH-V110-06`):** All `agy conversations compact/clean` runs acquire `STORAGE_CLEANUP_LOCK` and abort if any target conversation is active in `_sessions`.
+- **Storage lock (`ARCH-V110-06`):** All `agy conversations clean` runs acquire `STORAGE_CLEANUP_LOCK`, evict open idle ACP sessions, and never target active, pinned, starred, or `<10m` modified conversations.
 
 ---
 
@@ -256,7 +251,7 @@ Guard all operations under `STORAGE_CLEANUP_LOCK` and pass active session IDs + 
 - [x] **AC-2.4:** `logout_google_account()` invokes `agy logout`, zero-fills the token file, clears `KeystoreVault`, and stops the ACP daemon.
 - [x] **AC-2.5:** `/branch` and per-turn fork call ACP `session/fork` without running `sqlite3.backup()` or `shutil.copytree(brain)`, propagate `session_workspaces[orig_cid]`, display immediately in the drawer, retry `-32002` after `session/resume`, and report `-32602` cleanly.
 - [x] **AC-2.6:** `get_subscription_quotas()` uses `agy usage --json` (zero `-p /usage` calls) with all `/usage`/`/quota` consumers migrated to the new schema; live context updates flow from ACP into `context_usage` events without scanning `transcript.jsonl`; busy turns fall back cleanly on `/usage`.
-- [x] **AC-2.7:** **Settings → Storage & Cleanup** surfaces separate breakdowns for `conversations/`, `conversations_precompact/` (when non-zero), `brain/`, and `uploads/`, exposes per-conversation Disk Inventory (`agy conversations list --limit 0 --sort size`), expires leftover `>7d` pre-compact backups and sweeps empty ghost/stub sessions in the idle loop, provides an optional **Auto-Delete Old Conversations** toggle + custom days (`1–365`, 5-min edit grace window) + `1.5 GB` pressure warning, and runs explicit-ID guarded `clean` (filtering out active, pinned, starred, and `<10m` modified sessions in `server.py` before passing chunked IDs to `--yes`).
+- [x] **AC-2.7:** **Settings → Storage & Cleanup** surfaces separate breakdowns for `conversations/`, `brain/`, `uploads/`, and logs/MCP binaries, exposes per-conversation Disk Inventory (`agy conversations list --limit 0 --sort size`), sweeps empty ghost/stub sessions in the idle loop, provides an optional **Auto-Delete Old Conversations** toggle + custom days (`1–365`, 5-min edit grace window), and runs explicit-ID guarded `clean` (filtering out active, pinned, starred, and `<10m` modified sessions in `server.py` before passing chunked IDs to `--yes`).
 - [x] **AC-2.8:** `_bg_task_watcher_loop()` throttles cleanly while continuing to monitor active `IsDaemon=True` tasks when turns are idle, and `python3 scripts/verify_architectural_invariants.py` passes with zero errors.
 
 ---
@@ -295,17 +290,17 @@ Guard all operations under `STORAGE_CLEANUP_LOCK` and pass active session IDs + 
   - **Steps:** Inside an active chat session, send `/usage`, `/quota`, and `/context`. Also test `/quota` on a fresh draft (no active session).
   - **Expected:** Responses return quickly with accurate context window utilization (matching the active model's real ceiling) and per-group `5h` / `Weekly` quota percentages and reset times. No stray headless sessions appear in the drawer afterward.
 
-- [ ] **MT-2.7 — Storage & Cleanup: Per-Conversation Disk Inventory**
+- [x] **MT-2.7 — Storage & Cleanup: Per-Conversation Disk Inventory** *(PASSED — 2026-12-31)*
   - **Steps:** Open **Settings [⚙] → Storage & Cleanup** and tap **Load Inventory** (and then **Refresh**).
   - **Expected:** Displays total conversation count/size and per-conversation DB + total disk sizes sorted by size, marking active/recent/protected chats with protection badges cleanly without freezing the UI.
 
-- [ ] **MT-2.8 — Storage & Cleanup: Optional Auto-Delete Old Conversations & Persistence**
+- [x] **MT-2.8 — Storage & Cleanup: Optional Auto-Delete Old Conversations & Persistence** *(PASSED — 2026-12-31)*
   - **Steps:** In **Settings [⚙] → Storage & Cleanup**, verify **Auto-Delete Old Conversations** is **Off** by default and the days input is hidden. Toggle it **On**, change the threshold (e.g., `30` → `60` days), force-close and reopen the app, then return to **Settings [⚙] → Storage & Cleanup** (and toggle back Off if desired).
   - **Expected:** Toggling On reveals the days input (`1–365`) without immediately deleting chats during the 5-minute edit grace window; the enabled state and custom day count persist reliably across restarts; background auto-delete excludes active, pinned, starred, and `<10m` modified conversations via explicit IDs.
 
-- [ ] **MT-2.9 — Storage Breakdown & Pressure Warning Visibility**
+- [x] **MT-2.9 — Storage Breakdown Visibility** *(PASSED — 2026-12-31)*
   - **Steps:** Open **Settings [⚙] → Storage & Cleanup** and inspect the **Storage Breakdown** rows.
-  - **Expected:** Separate MB totals are shown for **Conversations DBs**, **Brain & Artifacts**, **Uploads**, and **Logs & MCP Binaries** (plus **Pre-Compact Backups** whenever >0 MB); if conversation data exceeds `1.5 GB`, both the Settings Menu `HIGH` badge and the **Storage Pressure Warning** banner appear with a working **Configure Auto-Delete** scroll button.
+  - **Expected:** Separate MB totals are shown for **Conversations DBs**, **Brain & Artifacts**, **Uploads**, and **Logs & MCP Binaries**.
 
 ### 6.2 Manual Regression Tests
 

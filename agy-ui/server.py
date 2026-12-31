@@ -853,7 +853,7 @@ def get_agy_version() -> str:
     return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
 APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "135")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "136")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
@@ -4424,9 +4424,6 @@ AUTO_CLEANUP_GRADLE_BUDGET_BYTES = 250 * 1024 * 1024
 DEEP_CLEANUP_GRADLE_BUDGET_BYTES = 50 * 1024 * 1024
 AUTO_CLEANUP_NPM_BUDGET_BYTES = 80 * 1024 * 1024
 DEEP_CLEANUP_NPM_BUDGET_BYTES = 10 * 1024 * 1024
-CONVERSATIONS_PRECOMPACT_DIR = GEMINI_DIR / "conversations_precompact"
-STORAGE_PRESSURE_THRESHOLD_MB = 1536.0
-PRECOMPACT_BACKUP_MAX_AGE_DAYS = 7
 UUID_STRICT_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
@@ -4604,71 +4601,6 @@ def _conversation_protection_reason(
     return None
 
 
-def _lookup_summary_titles(cids: list[str]) -> dict[str, str]:
-    titles: dict[str, str] = {}
-    if not cids or not SUMMARIES_DB.exists():
-        return titles
-    conn: Optional[sqlite3.Connection] = None
-    try:
-        conn = sqlite3.connect(f"file:{SUMMARIES_DB}?mode=ro", uri=True, timeout=2.0)
-        for i in range(0, len(cids), 100):
-            chunk = cids[i : i + 100]
-            ph = ",".join("?" for _ in chunk)
-            for row in conn.execute(
-                f"SELECT conversation_id, title FROM conversation_summaries WHERE conversation_id IN ({ph})",
-                tuple(chunk),
-            ).fetchall():
-                if row[0] and row[1]:
-                    titles[str(row[0])] = str(row[1])
-    except Exception:
-        pass
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-    return titles
-
-
-def _list_precompact_backups_sync() -> list[dict[str, Any]]:
-    if not CONVERSATIONS_PRECOMPACT_DIR.is_dir():
-        return []
-    by_cid: dict[str, dict[str, Any]] = {}
-    try:
-        for entry in CONVERSATIONS_PRECOMPACT_DIR.iterdir():
-            name = entry.name
-            m_uuid = re.match(r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", name)
-            cid = m_uuid.group(1) if m_uuid else entry.stem
-            if not UUID_STRICT_RE.match(cid):
-                continue
-            try:
-                st = entry.lstat()
-                b_bytes = _dir_size_bytes(entry)
-                mtime = float(st.st_mtime)
-            except OSError:
-                continue
-            prev = by_cid.get(cid)
-            if prev:
-                prev["size_bytes"] += b_bytes
-                prev["mtime"] = max(prev["mtime"], mtime)
-            else:
-                by_cid[cid] = {"conversation_id": cid, "size_bytes": b_bytes, "mtime": mtime}
-    except OSError:
-        return []
-    titles = _lookup_summary_titles(list(by_cid.keys()))
-    items: list[dict[str, Any]] = []
-    for cid, info in by_cid.items():
-        items.append({
-            "conversation_id": cid,
-            "title": titles.get(cid) or f"Session {cid[:8]}",
-            "size_mb": round(info["size_bytes"] / (1024 * 1024), 2),
-            "mtime": int(info["mtime"]),
-        })
-    items.sort(key=lambda x: x["mtime"], reverse=True)
-    return items
-
-
 async def _run_agy_cli(args: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
         os.environ.get("AGY_BIN", str(AGY_BIN)),
@@ -4736,47 +4668,6 @@ def _parse_conversations_list_stdout(stdout: str, active_cids: Optional[set[str]
     return total_count, total_label, items
 
 
-def _parse_conversations_compact_dry_run(stdout: str) -> dict[str, Any]:
-    items: list[dict[str, Any]] = []
-    skipped_note = ""
-    summary_line = ""
-    row_re = re.compile(
-        r"^\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s+"
-        r"([0-9]+(?:\.[0-9]+)?\s*(?:B|KB|MB|GB))\s+"
-        r"(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)\s*(.*)$"
-    )
-    for line in (stdout or "").splitlines():
-        s = line.strip()
-        if not s or s.startswith("Dry run only"):
-            continue
-        if s.startswith("No conversations to compact"):
-            summary_line = s
-            continue
-        if s.startswith("Matched ") and "to compact" in s:
-            summary_line = s
-            continue
-        if s.startswith("Skipping "):
-            skipped_note = s
-            continue
-        m_row = row_re.match(line)
-        if m_row:
-            cid, size_str, mod_str, title_str = m_row.groups()
-            items.append({
-                "conversation_id": cid,
-                "size_label": size_str.strip(),
-                "size_mb": _parse_human_size_to_mb(size_str),
-                "modified": mod_str.strip(),
-                "title": (title_str or f"Session {cid[:8]}").strip(),
-            })
-    return {
-        "count": len(items),
-        "total_mb": round(sum(i["size_mb"] for i in items), 2),
-        "summary": summary_line or (f"Matched {len(items)} conversation(s) to compact." if items else "No conversations to compact."),
-        "skipped_note": skipped_note,
-        "items": items,
-    }
-
-
 def _parse_conversations_clean_dry_run(stdout: str) -> tuple[str, list[dict[str, Any]]]:
     items: list[dict[str, Any]] = []
     summary_line = ""
@@ -4819,127 +4710,6 @@ async def list_conversations_disk_inventory(active_cids: Optional[set[str]] = No
         "total_label": total_label,
         "items": items,
     }
-
-
-async def preview_conversations_compact() -> dict[str, Any]:
-    rc, stdout, stderr = await _run_agy_cli(["conversations", "compact", "--dry-run"], timeout=20.0)
-    if rc != 0:
-        return {"success": False, "message": (stderr or stdout).strip() or "Compact preview failed", "items": []}
-    parsed = _parse_conversations_compact_dry_run(stdout)
-    return {"success": True, **parsed}
-
-
-async def run_conversations_compact(
-    active_cids: Optional[set[str]] = None,
-    orchestrator: Optional[Any] = None,
-) -> dict[str, Any]:
-    async with STORAGE_CLEANUP_LOCK:
-        if orchestrator is not None:
-            for open_cid in list(orchestrator._acp_sessions.keys()):
-                ctx = orchestrator._sessions.get(open_cid)
-                if not (ctx and ctx.is_running):
-                    try:
-                        await orchestrator.close_acp_session(open_cid)
-                    except Exception as close_err:
-                        logger.debug("close_acp_session before compact failed for %s: %s", open_cid[:8], close_err)
-        rc, stdout, stderr = await _run_agy_cli(["conversations", "compact", "--yes"], timeout=60.0)
-        msg = (stdout or stderr).strip()
-        if rc != 0:
-            return {"success": False, "action": "compact", "message": msg or "Compaction failed"}
-        return {"success": True, "action": "compact", "message": msg or "Compaction complete."}
-
-
-async def undo_conversation_compact(
-    cid: str,
-    active_cids: Optional[set[str]] = None,
-    orchestrator: Optional[Any] = None,
-) -> dict[str, Any]:
-    clean_id = (cid or "").strip()
-    if not UUID_STRICT_RE.match(clean_id):
-        return {"success": False, "action": "undo", "message": "Invalid conversation ID."}
-    if orchestrator is not None:
-        ctx = orchestrator._sessions.get(clean_id)
-        if ctx and ctx.is_running:
-            return {"success": False, "action": "undo", "message": "Cannot restore an active conversation while it is running."}
-    elif active_cids and clean_id in active_cids:
-        return {"success": False, "action": "undo", "message": "Cannot restore an active conversation while it is open or running."}
-    async with STORAGE_CLEANUP_LOCK:
-        if orchestrator is not None and clean_id in orchestrator._acp_sessions:
-            try:
-                await orchestrator.close_acp_session(clean_id)
-            except Exception as close_err:
-                logger.debug("close_acp_session before undo failed for %s: %s", clean_id[:8], close_err)
-        rc, stdout, stderr = await _run_agy_cli(["conversations", "compact", "--undo", clean_id], timeout=30.0)
-        msg = (stdout or stderr).strip()
-        if rc != 0:
-            return {"success": False, "action": "undo", "message": msg or "Restore failed"}
-        return {"success": True, "action": "undo", "conversation_id": clean_id, "message": msg or f"Restored backup for {clean_id[:8]}."}
-
-
-async def delete_compact_backups(target_ids: Optional[list[str]] = None) -> dict[str, Any]:
-    async with STORAGE_CLEANUP_LOCK:
-        if target_ids is not None:
-            valid_ids = [str(i).strip() for i in target_ids if UUID_STRICT_RE.match(str(i).strip())]
-            if not valid_ids:
-                return {"success": True, "action": "delete_backups", "deleted_count": 0, "message": "No backups to delete."}
-            last_msg = ""
-            for i in range(0, len(valid_ids), 50):
-                chunk = valid_ids[i : i + 50]
-                rc, stdout, stderr = await _run_agy_cli(
-                    ["conversations", "compact", "--delete-backups", "--yes", *chunk], timeout=30.0
-                )
-                last_msg = (stdout or stderr).strip()
-                if rc != 0:
-                    return {"success": False, "action": "delete_backups", "message": last_msg or "Failed deleting backups"}
-            return {"success": True, "action": "delete_backups", "deleted_count": len(valid_ids), "message": last_msg or f"Deleted {len(valid_ids)} backup(s)."}
-        rc, stdout, stderr = await _run_agy_cli(["conversations", "compact", "--delete-backups", "--yes"], timeout=30.0)
-        msg = (stdout or stderr).strip()
-        if rc != 0:
-            return {"success": False, "action": "delete_backups", "message": msg or "Failed deleting backups"}
-        return {"success": True, "action": "delete_backups", "message": msg or "Deleted all pre-compact backups."}
-
-
-async def expire_old_precompact_backups(max_age_days: int = PRECOMPACT_BACKUP_MAX_AGE_DAYS) -> dict[str, Any]:
-    """Deletes pre-compact backups older than max_age_days so idle auto-compaction reclaims disk space."""
-    if not CONVERSATIONS_PRECOMPACT_DIR.is_dir():
-        return {"success": True, "expired_count": 0, "freed_bytes": 0}
-    cutoff = time.time() - (max(1, int(max_age_days)) * 86400.0)
-    aged_ids: set[str] = set()
-    leftover_paths: list[Path] = []
-    try:
-        for entry in CONVERSATIONS_PRECOMPACT_DIR.iterdir():
-            try:
-                st = entry.lstat()
-            except OSError:
-                continue
-            if max(st.st_mtime, st.st_ctime) >= cutoff:
-                continue
-            m_uuid = re.match(r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", entry.name)
-            if m_uuid:
-                aged_ids.add(m_uuid.group(1))
-            leftover_paths.append(entry)
-    except OSError:
-        return {"success": True, "expired_count": 0, "freed_bytes": 0}
-
-    if aged_ids:
-        await delete_compact_backups(sorted(aged_ids))
-
-    freed_bytes = 0
-    real_root = os.path.realpath(str(CONVERSATIONS_PRECOMPACT_DIR))
-    async with STORAGE_CLEANUP_LOCK:
-        for p in leftover_paths:
-            if not p.exists():
-                continue
-            try:
-                real_p = os.path.realpath(str(p))
-                if not _is_within_root(real_p, real_root) or real_p == real_root:
-                    continue
-                st_p = p.lstat()
-                if max(st_p.st_mtime, st_p.st_ctime) < cutoff:
-                    freed_bytes += _remove_path_bytes(p)
-            except OSError:
-                pass
-    return {"success": True, "expired_count": len(aged_ids), "freed_bytes": freed_bytes}
 
 
 async def preview_conversations_clean(
@@ -5675,7 +5445,6 @@ def get_storage_status_sync() -> dict[str, Any]:
     ]
     conv_paths = [
         CONVERSATIONS_DIR,
-        CONVERSATIONS_PRECOMPACT_DIR,
         BRAIN_DIR,
         UPLOADS_DIR,
         GEMINI_DIR / "log",
@@ -5703,11 +5472,10 @@ def get_storage_status_sync() -> dict[str, Any]:
     container_bytes = sum(sizes.get(p, 0) for p in container_paths if p in sizes)
     caches_bytes = sum(sizes.get(p, 0) for p in cache_paths if p in sizes)
     conv_db_bytes = sizes.get(CONVERSATIONS_DIR, 0)
-    precompact_bytes = sizes.get(CONVERSATIONS_PRECOMPACT_DIR, 0)
     brain_bytes = sizes.get(BRAIN_DIR, 0)
     uploads_bytes = sizes.get(UPLOADS_DIR, 0)
     logs_mcp_bytes = sizes.get(GEMINI_DIR / "log", 0) + sizes.get(MCP_BIN_DIR, 0)
-    conversations_bytes = conv_db_bytes + precompact_bytes + brain_bytes + uploads_bytes + logs_mcp_bytes
+    conversations_bytes = conv_db_bytes + brain_bytes + uploads_bytes + logs_mcp_bytes
 
     # Subtract counted descendants inside USR_DIR (e.g., alpine-rootfs) so USR_DIR is not double-counted
     usr_overlap = 0
@@ -5729,27 +5497,17 @@ def get_storage_status_sync() -> dict[str, Any]:
 
     state = load_storage_cleanup_state()
     retention = load_storage_retention_config()
-    backups = _list_precompact_backups_sync()
-    engine_ver = get_engine_status().get("version")
 
     def _to_mb(b: int) -> float:
         return round(b / (1024 * 1024), 1)
 
-    conv_storage_total_mb = _to_mb(conv_db_bytes + precompact_bytes + brain_bytes + uploads_bytes)
-
     return {
         "total_mb": _to_mb(total_files_bytes),
-        "conversation_storage_total_mb": conv_storage_total_mb,
-        "pressure_warning": conv_storage_total_mb >= STORAGE_PRESSURE_THRESHOLD_MB,
-        "pressure_threshold_mb": STORAGE_PRESSURE_THRESHOLD_MB,
-        "engine_supports_clean_filters": _parse_semver(engine_ver) >= (1, 6, 7),
         "retention": retention,
-        "precompact_backups": backups,
         "categories": {
             "container_packages_mb": _to_mb(container_bytes),
             "build_caches_mb": _to_mb(caches_bytes),
             "conversations_db_mb": _to_mb(conv_db_bytes),
-            "conversations_precompact_mb": _to_mb(precompact_bytes),
             "brain_mb": _to_mb(brain_bytes),
             "uploads_mb": _to_mb(uploads_bytes),
             "logs_mcp_mb": _to_mb(logs_mcp_bytes),
@@ -13055,18 +12813,6 @@ class AgyWebServer:
                             res.get("freed_mb", 0.0),
                             res.get("build_skipped", False),
                         )
-                        if CONVERSATIONS_PRECOMPACT_DIR.is_dir():
-                            try:
-                                exp_res = await expire_old_precompact_backups(PRECOMPACT_BACKUP_MAX_AGE_DAYS)
-                                freed_bytes += int(exp_res.get("freed_bytes", 0) or 0)
-                                if exp_res.get("expired_count", 0) or exp_res.get("freed_bytes", 0):
-                                    logger.info(
-                                        "Expired %d leftover pre-compact backup(s) (%dB)",
-                                        exp_res.get("expired_count", 0),
-                                        exp_res.get("freed_bytes", 0),
-                                    )
-                            except Exception as exp_exc:
-                                logger.warning("Pre-compact backup expiry error: %s", exp_exc)
                     if delete_due and not self.orchestrator.is_running:
                         try:
                             prev = await preview_conversations_clean(
@@ -15763,85 +15509,6 @@ class AgyWebServer:
                 }))
             return
 
-        if mtype == "preview_conversations_compact":
-            try:
-                prev = await preview_conversations_compact()
-                await websocket.send(json.dumps({"type": "conversations_compact_preview", **prev}))
-            except Exception as exc:
-                await websocket.send(json.dumps({
-                    "type": "conversations_compact_preview",
-                    "success": False,
-                    "message": str(exc),
-                    "items": [],
-                }))
-            return
-
-        if mtype == "run_conversations_compact":
-            if self.orchestrator.is_running:
-                await websocket.send(json.dumps({
-                    "type": "conversations_compact_result",
-                    "success": False,
-                    "action": "compact",
-                    "message": "An agent turn is currently running. Wait for it to finish before compacting.",
-                }))
-                return
-            try:
-                res = await run_conversations_compact(
-                    active_cids=self._active_cleanup_cids(),
-                    orchestrator=self.orchestrator,
-                )
-                await self.broadcast({"type": "conversations_compact_result", **res})
-                st = await get_storage_status()
-                await self.broadcast({"type": "storage_status_result", **st})
-            except Exception as exc:
-                await websocket.send(json.dumps({
-                    "type": "conversations_compact_result",
-                    "success": False,
-                    "action": "compact",
-                    "message": str(exc),
-                }))
-            return
-
-        if mtype == "undo_conversation_compact":
-            target_cid = str(data.get("conversation_id") or "").strip()
-            running_cids = {
-                c for c, ctx in self.orchestrator._sessions.items() if c and ctx.is_running
-            }
-            try:
-                res = await undo_conversation_compact(
-                    target_cid,
-                    active_cids=running_cids,
-                    orchestrator=self.orchestrator,
-                )
-                await self.broadcast({"type": "conversations_compact_result", **res})
-                st = await get_storage_status()
-                await self.broadcast({"type": "storage_status_result", **st})
-            except Exception as exc:
-                await websocket.send(json.dumps({
-                    "type": "conversations_compact_result",
-                    "success": False,
-                    "action": "undo",
-                    "message": str(exc),
-                }))
-            return
-
-        if mtype == "delete_compact_backups":
-            raw_ids = data.get("conversation_ids")
-            target_ids = raw_ids if isinstance(raw_ids, list) else None
-            try:
-                res = await delete_compact_backups(target_ids)
-                await self.broadcast({"type": "conversations_compact_result", **res})
-                st = await get_storage_status()
-                await self.broadcast({"type": "storage_status_result", **st})
-            except Exception as exc:
-                await websocket.send(json.dumps({
-                    "type": "conversations_compact_result",
-                    "success": False,
-                    "action": "delete_backups",
-                    "message": str(exc),
-                }))
-            return
-
         if mtype == "set_storage_retention":
             try:
                 patch: dict[str, Any] = {}
@@ -15858,62 +15525,6 @@ class AgyWebServer:
                 await websocket.send(json.dumps({
                     "type": "storage_cleanup_result",
                     "success": False,
-                    "message": str(exc),
-                }))
-            return
-
-        if mtype == "preview_conversations_clean":
-            try:
-                prev = await preview_conversations_clean(
-                    older_than=str(data.get("older_than") or "30d"),
-                    keep_recent=int(data.get("keep_recent") or 0),
-                    min_size=str(data.get("min_size") or ""),
-                    hidden_only=bool(data.get("hidden_only", False)),
-                    agent_filter=str(data.get("agent_filter") or ""),
-                    active_cids=self._active_cleanup_cids(),
-                )
-                await websocket.send(json.dumps({"type": "conversations_clean_preview", **prev}))
-            except Exception as exc:
-                await websocket.send(json.dumps({
-                    "type": "conversations_clean_preview",
-                    "success": False,
-                    "message": str(exc),
-                    "candidates": [],
-                    "excluded": [],
-                }))
-            return
-
-        if mtype == "execute_conversations_clean":
-            raw_ids = data.get("conversation_ids")
-            if not isinstance(raw_ids, list) or not raw_ids:
-                await websocket.send(json.dumps({
-                    "type": "conversations_clean_result",
-                    "success": False,
-                    "deleted_count": 0,
-                    "message": "Preview conversations first and provide explicit vetted IDs.",
-                }))
-                return
-            try:
-                res = await execute_conversations_clean(
-                    raw_ids,
-                    active_cids=self._active_cleanup_cids(),
-                    storage=self.storage,
-                    orchestrator=self.orchestrator,
-                )
-                await self.broadcast({"type": "conversations_clean_result", **res})
-                st = await get_storage_status()
-                await self.broadcast({"type": "storage_status_result", **st})
-                if res.get("deleted_count", 0) > 0:
-                    await self.broadcast({
-                        "type": "session_list",
-                        "sessions": self.get_all_sessions(limit=100),
-                        "unread_sessions": list(self.orchestrator.unread_sessions),
-                    })
-            except Exception as exc:
-                await websocket.send(json.dumps({
-                    "type": "conversations_clean_result",
-                    "success": False,
-                    "deleted_count": 0,
                     "message": str(exc),
                 }))
             return
