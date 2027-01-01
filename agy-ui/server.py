@@ -340,9 +340,8 @@ def get_google_account_info() -> dict[str, Any]:
     Returns non-secret metadata for the currently authenticated Google account
     (authenticated status, email, auth_method) without ever exposing raw tokens.
     """
-    api_key_auth = has_non_oauth_auth()
     if not is_oauth_token_valid():
-        return {"authenticated": False, "email": None, "auth_method": None, "api_key_auth": api_key_auth}
+        return {"authenticated": False, "email": None, "auth_method": None}
 
     token_file, _is_unified = _find_active_oauth_token_file(GEMINI_DIR)
     email: Optional[str] = None
@@ -366,34 +365,12 @@ def get_google_account_info() -> dict[str, Any]:
             auth_method = raw_method.strip()
     except Exception:
         pass
-    return {"authenticated": True, "email": email, "auth_method": auth_method, "api_key_auth": api_key_auth}
-
-
-def has_non_oauth_auth() -> bool:
-    """Returns True when GEMINI_API_KEY or AGY_ADC_AUTH is explicitly configured."""
-    if os.environ.get("GEMINI_API_KEY", "").strip():
-        return True
-    if os.environ.get("AGY_ADC_AUTH", "").strip().lower() in ("1", "true", "yes"):
-        return True
-    try:
-        active_keys = get_active_api_keys()
-        if str(active_keys.get("GEMINI_API_KEY") or "").strip():
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def is_any_auth_configured() -> bool:
-    """Fast hot-path check allowing turns via Google OAuth, GEMINI_API_KEY, or AGY_ADC_AUTH."""
-    return is_oauth_token_valid() or has_non_oauth_auth()
+    return {"authenticated": True, "email": email, "auth_method": auth_method}
 
 
 async def refresh_google_account_status() -> dict[str, Any]:
     """Queries `agy login --status` (5s timeout) and merges with local OAuth metadata."""
     info = get_google_account_info()
-    api_key_auth = has_non_oauth_auth()
-    info["api_key_auth"] = api_key_auth
     try:
         proc = await asyncio.create_subprocess_exec(
             os.environ.get("AGY_BIN", str(AGY_BIN)),
@@ -853,7 +830,7 @@ def get_agy_version() -> str:
     return _cached_agy_version or os.environ.get("AGY_RUNTIME_VERSION", "1.6.6")
 
 APP_VERSION = os.environ.get("AGY_APP_VERSION", "1.10.0")
-APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "136")
+APP_BUILD = os.environ.get("AGY_APP_VERSION_CODE", "137")
 AGY_VERSION = get_agy_version()
 
 logging.basicConfig(
@@ -10029,8 +10006,8 @@ class AgyProcessOrchestrator:
                         f"Antigravity CLI binary not found at {AGY_BIN}. Ensure `agy` is installed in Termux."
                     )
 
-                if not is_any_auth_configured():
-                    logger.info("No valid OAuth token, GEMINI_API_KEY, or AGY_ADC_AUTH configured. Triggering auth overlay...")
+                if not is_oauth_token_valid():
+                    logger.info("OAuth token invalid or missing. Triggering auth overlay interception...")
                     self._pending_auth_prompt = prompt
                     self._pending_auth_attachments = attachments or []
                     self._pending_auth_cid = cid or None
@@ -10311,6 +10288,29 @@ class AgyProcessOrchestrator:
                         "detail": f"Thinking ({ctx.model or 'default'})...",
                     }
                 )
+                display_prompt = ""
+                turn_start_atts: list[dict[str, Any]] = []
+                if not is_background_feedback:
+                    dp = re.sub(r"<SYSTEM_MESSAGE>[\s\S]*?</SYSTEM_MESSAGE>", "", prompt or "", flags=re.IGNORECASE).strip()
+                    if dp.startswith("The user attached the following local file(s):"):
+                        if "\n\nUser request: " in dp:
+                            dp = dp.split("\n\nUser request: ", 1)[1].strip()
+                        elif dp.endswith("Please inspect the attached file(s) and provide a summary or address any relevant questions."):
+                            dp = ""
+                    display_prompt = dp
+                    for att in (attachments or []):
+                        if not isinstance(att, dict):
+                            continue
+                        a_url = att.get("url")
+                        if not a_url and att.get("path"):
+                            a_url = f"/uploads/{Path(str(att['path'])).name}"
+                        turn_start_atts.append({
+                            "name": str(att.get("name") or "file"),
+                            "type": str(att.get("mime_type") or att.get("type") or ""),
+                            "size": int(att.get("size") or 0),
+                            "url": str(a_url or ""),
+                        })
+
                 await self.broadcast(
                     {
                         "type": "turn_start",
@@ -10319,6 +10319,8 @@ class AgyProcessOrchestrator:
                         "turn_id": turn_id,
                         "model": ctx.model,
                         "start_time": ctx.active_snapshot.start_time if ctx.active_snapshot else time.time(),
+                        "prompt": display_prompt,
+                        "attachments": turn_start_atts,
                     }
                 )
                 s_title = ctx.title or (f"Session {final_cid[:8]}" if final_cid else "New Conversation")

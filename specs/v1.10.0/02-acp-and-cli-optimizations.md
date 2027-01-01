@@ -10,7 +10,7 @@ Because Antigravity Studio `v1.10.0` raises its engine floor to **`agy >= 1.6.6`
 5. **Native conversation disk inventory & guarded auto-delete** (`agy conversations list/clean`, `1.5.19`, `1.5.20`) — mitigate `1.5.15`'s removal of the 500-conversation cap cleanly without cluttering the mobile UI.
 6. **Streamlined background-task tracking** (`1.5.10`, `1.5.15`, `1.5.28`) — reduce `/proc` polling overhead while keeping explicit user-stop control.
 
-> **Architectural Decision (from User Interview Q5):** AgyStudio **stays on single-process `agy acp`** rather than migrating to `agy server` + `ConversationService`. This preserves single-daemon RAM efficiency on Android, supports all auth modes (`OAuth`, `GEMINI_API_KEY`, `AGY_ADC_AUTH`), and avoids running two Go language-server processes simultaneously.
+> **Architectural Decision (from User Interview Q5):** AgyStudio **stays on single-process `agy acp`** rather than migrating to `agy server` + `ConversationService`. This preserves single-daemon RAM efficiency on Android, uses Google OAuth cleanly, and avoids running two Go language-server processes simultaneously.
 
 ---
 
@@ -83,9 +83,9 @@ flowchart LR
    - Write sanitized authorization code (`\n` stripped per `1.6.5`, CRLF/LF matching Phase 0 fixture) to stdin/PTY.
    - Wait for process exit code `0` and verify non-empty valid JSON token (`_is_valid_oauth_payload_dict`).
    - Atomically write token to real `GEMINI_DIR / "antigravity-oauth-token"` (`0o600` via `atomic_write_secure`), sync to `KeystoreVault` (`sync_google_oauth_to_keystore(force=True)`), zero-fill/delete `temp_home` in `finally:`, and recycle `agy acp` so the daemon picks up fresh credentials.
-5. **Status check (`agy login --status`) & non-OAuth bypass (`GEMINI_API_KEY` / `AGY_ADC_AUTH`):**
-   - Use `agy login --status` (exit `0` signed in, `1` signed out) for explicit account-status refreshes (e.g., Settings → Account open), while keeping fast local `is_oauth_token_valid()` for hot-path turn gating to avoid spawning a subprocess per message.
-   - Update `execute_turn()` auth gating (`server.py:8458`) to allow turns when **either** `is_oauth_token_valid()` is true **or** an explicit `GEMINI_API_KEY` (in API Keys store/env) or `AGY_ADC_AUTH` is active, matching the stated multi-auth support without triggering false OAuth overlays.
+5. **Status check (`agy login --status`) — Google OAuth only:**
+   - Use `agy login --status` (exit `0` signed in, `1` signed out) for explicit account-status refreshes (e.g., Settings → Account open), while keeping fast local `is_oauth_token_valid()` (supporting both unified `antigravity-oauth-token-unified` + `antigravity-oauth-token-unified-session` and legacy `antigravity-oauth-token`) for hot-path turn gating without spawning a subprocess per message.
+   - Keep `execute_turn()` auth gating strictly on `is_oauth_token_valid()` (Google OAuth only — never hardcode or infer authentication from user API key names).
 6. **Logout (`logout_google_account()`, `server.py:9393-9431`):**
    - Invoke `agy logout` (best-effort, 5s timeout; verify any extra files cleared in Phase 0) in addition to zero-fill wipe of `antigravity-oauth-token`, `KeystoreVault` deletion of `OAUTH_VAULT_KEY`, and stopping the ACP daemon.
 
@@ -184,7 +184,7 @@ Replace `agy -p /usage` in `get_subscription_quotas()` (`server.py:11272-11313`)
   }
   ```
 - Keep 45s cache TTL (`self._cached_quotas`) plus normalized fields (`id`, `group_name`, `group_description`, `window`, `remaining_fraction`, `remaining_pct`, `reset_time`, `models_hint`). Update all existing callers of `get_subscription_quotas()` (including `/usage` / `/quota` fallback rendering at `server.py:14630-14638` and UI consumers) simultaneously so legacy `family`/`period`/`remaining`/`resets` keys do not trigger `KeyError` regressions.
-- Handle non-zero exit / unauthenticated / `GEMINI_API_KEY` gracefully (`quotas_available: false`, zero error spam).
+- Handle non-zero exit / unauthenticated gracefully (`quotas_available: false`, zero error spam).
 - **Zero headless session creation** (avoids `1.6.6` `-p` auth exits and `1.6.4` headless tracking).
 
 #### 3.4.2 Native ACP `/usage` (`agy 1.5.31`)
@@ -247,7 +247,7 @@ Guard all cleanup operations under `STORAGE_CLEANUP_LOCK` and exclude active ses
 
 - [x] **AC-2.1:** Two concurrent sessions in different workspace directories run simultaneously inside a single `agy acp` PID without restarting the daemon or corrupting `pwd`.
 - [x] **AC-2.2:** Switching an idle session's workspace (via Workspace Bar `update_config` or `user_prompt`) calls `close_acp_session(cid)` and executes tools in the new workspace via `session/resume` `cwd` with zero protobuf patching on `>= 1.6.6` (including fallback `session/new`).
-- [x] **AC-2.3:** `agy login --no-browser` completes first-time login and re-auth in isolated `TMP_DIR` without scraping TUI menus; cancelling re-auth leaves the existing token intact; `GEMINI_API_KEY` / `AGY_ADC_AUTH` bypasses OAuth gating cleanly when configured.
+- [x] **AC-2.3:** `agy login --no-browser` completes first-time login and re-auth in isolated `TMP_DIR` without scraping TUI menus (supporting both unified and legacy OAuth token files); cancelling re-auth leaves the existing token intact; auth gating uses Google OAuth strictly.
 - [x] **AC-2.4:** `logout_google_account()` invokes `agy logout`, zero-fills the token file, clears `KeystoreVault`, and stops the ACP daemon.
 - [x] **AC-2.5:** `/branch` and per-turn fork call ACP `session/fork` without running `sqlite3.backup()` or `shutil.copytree(brain)`, propagate `session_workspaces[orig_cid]`, display immediately in the drawer, retry `-32002` after `session/resume`, and report `-32602` cleanly.
 - [x] **AC-2.6:** `get_subscription_quotas()` uses `agy usage --json` (zero `-p /usage` calls) with all `/usage`/`/quota` consumers migrated to the new schema; live context updates flow from ACP into `context_usage` events without scanning `transcript.jsonl`; busy turns fall back cleanly on `/usage`.
@@ -304,18 +304,18 @@ Guard all cleanup operations under `STORAGE_CLEANUP_LOCK` and exclude active ses
 
 ### 6.2 Manual Regression Tests
 
-- [ ] **REG-2.1 — Background Long-Running & Daemon Tasks + Stop Button**
+- [x] **REG-2.1 — Background Long-Running & Daemon Tasks + Stop Button** *(PASSED — 2027-01-01)*
   - **Steps:** Ask the agent to start a short background command (e.g., 10s sleep/echo) and verify completion notification arrives automatically. Next, ask it to start a local dummy HTTP daemon (`python3 -m http.server 0` with `IsDaemon=True`), wait for the turn to finish, verify the background task indicator stays visible while idle, and tap **Stop** on the task.
   - **Expected:** Non-daemon task completes cleanly inside the turn lifecycle; daemon task stays tracked even while idle and terminates cleanly when **Stop** is tapped.
 
 - [ ] **REG-2.2 — Pending Prompt + Attachment Retry After Auth Expiry**
   - **Steps:** Sign out, attach an image + type a prompt, tap Send to trigger the auth overlay, complete sign-in.
-  - **Expected:** After sign-in completes, the pending prompt **and** its attachment automatically retry and succeed without losing the file.
+  - **Expected:** After sign-in completes, the pending prompt **and** its attachment automatically retry and succeed without losing the file, and the user prompt + image bubble remain visible immediately in the chat UI without reloading.
 
-- [ ] **REG-2.3 — Existing Storage Cleanup Categories Still Function**
+- [x] **REG-2.3 — Existing Storage Cleanup Categories Still Function** *(PASSED — 2027-01-01)*
   - **Steps:** In **Settings [⚙] → Storage & Cleanup**, run standard storage cleanup (caches/logs/WAL) while idle.
   - **Expected:** Storage breakdown updates accurately; installed Alpine packages (`apk`), SSH keys, API keys, and active conversations remain unaffected.
 
-- [ ] **REG-2.4 — Session Resume & History Loading After Force-Stop**
+- [x] **REG-2.4 — Session Resume & History Loading After Force-Stop** *(PASSED — 2027-01-01)*
   - **Steps:** Force-stop Antigravity Studio from Android Recents, relaunch, open a previous conversation, and send a follow-up referencing an earlier message.
   - **Expected:** History loads intact and the agent remembers prior context cleanly via `session/resume`.

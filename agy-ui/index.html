@@ -6496,7 +6496,7 @@
         if (document.visibilityState === 'visible') {
           if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
             connectWebSocket();
-          } else if (state.conversationId && state.conversationId !== 'default' && state.conversationId !== 'session-draft') {
+          } else if (!state.isAuthenticating && state.conversationId && state.conversationId !== 'default' && state.conversationId !== 'session-draft') {
             sendWs({ type: 'switch_session', conversation_id: state.conversationId, force_refresh: true });
           }
         }
@@ -7360,6 +7360,31 @@
                 state.conversationId = cid;
                 try { localStorage.setItem('agy_last_active_cid', cid); } catch (_) {}
               }
+              const retryPrompt = (typeof msg.prompt === 'string' && msg.prompt)
+                ? msg.prompt
+                : (buf.pendingAuthPrompt || '');
+              const retryAtts = (Array.isArray(buf.pendingAuthAttachments) && buf.pendingAuthAttachments.length > 0)
+                ? buf.pendingAuthAttachments
+                : (Array.isArray(msg.attachments) ? msg.attachments : []);
+              buf.pendingAuthPrompt = '';
+              buf.pendingAuthAttachments = [];
+              if (retryPrompt || retryAtts.length > 0) {
+                buf.activeUserPrompt = retryPrompt;
+                buf.activeUserAttachments = retryAtts;
+                const rows = chatViewport ? chatViewport.querySelectorAll('.msg-row') : [];
+                const lastRow = rows.length ? rows[rows.length - 1] : null;
+                const cleanedRetry = cleanPromptText(retryPrompt);
+                const hasAttFlag = retryAtts.length > 0 ? '1' : '0';
+                const alreadyRendered = Boolean(
+                  lastRow &&
+                  lastRow.classList.contains('user') &&
+                  (lastRow.dataset.userPrompt || '') === cleanedRetry &&
+                  (lastRow.dataset.hasAttachments || '0') === hasAttFlag
+                );
+                if (!alreadyRendered) {
+                  appendUserBubble(retryPrompt, retryAtts);
+                }
+              }
               setInitializingControlsState(false);
               updatePinButtonState(Boolean(buf && buf.isPinned));
               setSendButtonRunning();
@@ -7441,6 +7466,10 @@
             let tRec = null;
             if (cid && cid !== 'default' && cid !== 'null' && cid !== 'undefined') {
               const buf = getOrCreateSessionBuffer(cid);
+              if (msg.status === 'AUTH_REQUIRED') {
+                buf.pendingAuthPrompt = buf.activeUserPrompt || '';
+                buf.pendingAuthAttachments = Array.isArray(buf.activeUserAttachments) ? buf.activeUserAttachments.slice() : [];
+              }
               buf.isRunning = false;
               buf.waitingInput = false;
               buf.pendingQuestion = null;
@@ -7621,7 +7650,6 @@
               authenticated: !!msg.authenticated,
               email: msg.email || null,
               auth_method: msg.auth_method || null,
-              api_key_auth: !!msg.api_key_auth,
             };
             renderAccountView();
             break;
@@ -7636,6 +7664,10 @@
 
           case 'auth_failed':
             state.isAuthenticating = false;
+            state.sessionBuffers.forEach(b => {
+              b.pendingAuthPrompt = '';
+              b.pendingAuthAttachments = [];
+            });
             authOverlay.setSubmitting(false);
             if (authOverlay.btnGoogle) authOverlay.btnGoogle.disabled = false;
             if (authOverlay.linkDirect) authOverlay.linkDirect.setAttribute('href', '#');
@@ -8290,6 +8322,8 @@
 
         const row = document.createElement('div');
         row.className = 'msg-row user';
+        row.dataset.userPrompt = cleaned;
+        row.dataset.hasAttachments = (attachments && attachments.length > 0) ? '1' : '0';
         const bubble = document.createElement('div');
         bubble.className = 'user-bubble';
         if (attachmentsHtml) {
@@ -9101,6 +9135,8 @@
           // Record user prompt in active session buffer
           const buf = getOrCreateSessionBuffer(state.conversationId);
           buf.activeTurns.clear();
+          buf.pendingAuthPrompt = '';
+          buf.pendingAuthAttachments = [];
           buf.activeUserPrompt = trimmed;
           buf.activeUserAttachments = attachments;
           buf.isRunning = true;
@@ -10378,36 +10414,27 @@
       function renderAccountView() {
         const acct = state.account || {};
         const authed = !!(acct.authenticated || state.isAuthenticated);
-        const apiKeyActive = !authed && !!acct.api_key_auth;
         const email = acct.email || '';
         const methodLabel = formatAuthMethodLabel(acct.auth_method);
 
         if (settingsAccountMenuDesc) {
           settingsAccountMenuDesc.textContent = authed
             ? (email || 'Signed in with Google')
-            : (apiKeyActive ? 'API Key / ADC active' : 'Not signed in');
+            : 'Not signed in';
         }
         if (accountEmailText) {
           accountEmailText.textContent = authed
             ? (email || 'Google Account')
-            : (apiKeyActive ? 'API Key / ADC Mode' : 'Not Signed In');
+            : 'Not Signed In';
         }
         if (accountMethodText) {
           accountMethodText.textContent = authed
             ? methodLabel
-            : (apiKeyActive ? 'Using GEMINI_API_KEY / ADC (no Google OAuth)' : 'No active Google OAuth session');
+            : 'No active Google OAuth session';
         }
         if (accountStatusBadge) {
-          if (authed) {
-            accountStatusBadge.textContent = 'Signed In';
-            accountStatusBadge.className = 'account-status-pill authenticated';
-          } else if (apiKeyActive) {
-            accountStatusBadge.textContent = 'API Key Active';
-            accountStatusBadge.className = 'account-status-pill authenticated';
-          } else {
-            accountStatusBadge.textContent = 'Not Signed In';
-            accountStatusBadge.className = 'account-status-pill unauthenticated';
-          }
+          accountStatusBadge.textContent = authed ? 'Signed In' : 'Not Signed In';
+          accountStatusBadge.className = `account-status-pill ${authed ? 'authenticated' : 'unauthenticated'}`;
         }
         if (accountSignedInActions) {
           accountSignedInActions.style.display = authed ? 'flex' : 'none';
