@@ -245,6 +245,40 @@ Never allow `agy plugin install` to activate hooks before user review:
 - Add **Plugins** row under the Extensions/Integrations section in Settings Hub.
 - View shows: **Installed Plugins** list (name, version, source, enabled toggle, hooks badge, OAuth status, Uninstall button) + **+ Install Plugin** button opening an input sheet (`name`, `name@marketplace`, or `https://github.com/...`).
 
+#### 3.6.5 Backup & Restore Integration (`.agy.md` Export/Import for Plugins & Cross-Tool Agent Skills)
+Extend the encrypted `.agy.md` backup/restore subsystem (`generate_config_export_bundle()`, `restore_configurations_bundle()`, and **Settings → Backup & Restore** in `index.html`) so user-installed plugins and cross-tool `~/.agents/skills/` survive device migrations without bypassing hook security:
+
+1. **UI & Protocol Parity (`index.html` + `server.py`):**
+   - Add a **Plugins** checkbox (`chkExportPlugins`, checked by default, alongside `chkExportOrg` for `conversation_org`) in **Settings → Backup & Restore**.
+   - Update `validateExportMarkdown()` tallies, `renderImportConfirmSheet()`, and the restore completion summary card to count and report **Plugins** (including any queued `pending_hook_review` entries) alongside **Custom & Agent Skills** and **Conversation Organization**.
+   - Update the `.agy.md` export preamble (`DIRECTORY BOOTSTRAP` and `CRITICAL ZERO-OVERWRITE INVARIANT`) to list `~/.agents/skills`, `~/.gemini/config/plugins`, `~/.agents/plugins`, and `conversation_org`.
+
+2. **Plugins Export (`## Section: Plugins`, `plugins` category):**
+   - Export **user-installed plugins only** from `~/.gemini/config/plugins/` and `~/.agents/plugins/`. Strictly **exclude** built-in plugins under `~/.gemini/antigravity-cli/builtin/plugins/` (e.g., `swarm`).
+   - Record a JSON manifest block containing per-plugin entries with:
+     - `dir_name` (plugin directory name under the plugins root)
+     - `root` (`~/.gemini/config/plugins` or `~/.agents/plugins`)
+     - `name` & `version` (from `plugin.json`)
+     - `enabled` (boolean resolved from `agy plugin list --json` / `~/.gemini/config/config.json["plugins"][dir_name]["enabled"]`)
+     - `install_target` (optional; persisted in `app_settings.json["plugin_sources"][dir_name]` when installed via **Settings → Plugins**, or validated `https://github.com/<owner>/<repo>` from `plugin.json["repository"]`)
+     - `has_hooks` (boolean; whether root `hooks.json` or staged extension hooks exist)
+   - For **local-only plugins** (no verified remote `install_target`), recursively bundle text files (`#### File: \`rel/path\``) while excluding `.git/`, `node_modules/`, `__pycache__/`, dotfiles, symlinks, binary files, and OAuth credential files, bounded at `<= 256 KiB` per file and `<= 2 MiB` per plugin.
+   - **Never** export plugin OAuth tokens, refresh tokens, or unrelated credentials.
+
+3. **Plugins Restore (`restore_configurations_bundle()`, `## Section: Plugins`):**
+   - **Zero-Overwrite Invariant:** If `<root>/<dir_name>` already exists on disk, skip it and record `[PRESERVED]` (`summary["plugins"]["preserved"]`).
+   - **Path & Target Hardening (`ARCH-V110-02`):** Validate `dir_name` against `^[a-zA-Z0-9._-]+$` (reject `/`, `\`, `..`, NUL, and leading `-`). Confine every destination file with `os.path.realpath()` + `os.path.commonpath()` / `is_relative_to()` inside `~/.gemini/config/plugins/` or `~/.agents/plugins/` (rejecting traversal and symlinks). Enforce Feature 6's strict allowlist plus `GIT_TERMINAL_PROMPT=0` and `stdin=DEVNULL` for remote `install_target` values.
+   - **Mandatory Hook Security Gate on Restore (`ARCH-V110-02`):**
+     - **Never** auto-enable or auto-activate a restored plugin containing `hooks.json` (root or staged extension hooks).
+     - **Local-bundled plugin with `hooks.json`:** Write `~/.gemini/config/config.json["plugins"][dir_name] = {"enabled": false}` **first** (before writing plugin files to disk, because `config.json` overrides `agy`'s default-enabled behavior), restore its files in disabled state, and append it to `summary["plugins"]["pending_hook_review"]` so the user must explicitly approve it in the **Hook Security Review** bottom sheet.
+     - **Remote-source plugin (`install_target`):** Run read-only `agy plugin validate <target> --json` (or staged inspection) **before** calling `agy plugin install` (since `agy 1.6.7` has no `--disabled` flag). If hooks are present, **do not invoke `agy plugin install` automatically** during restore — queue it in `summary["plugins"]["pending_hook_review"]` with its `install_target` and hook list for explicit approval via the **Hook Security Review** sheet.
+     - **Hook-free plugins:** Restore/install cleanly and apply their exported `enabled`/`disabled` state via `agy plugin enable` / `disable` (or `~/.gemini/config/config.json`).
+   - Surface a `"Sign in required"` note in the restore summary for any restored plugin declaring `auth.json` / OAuth requirements.
+
+4. **Cross-Tool Agent Skills (`~/.agents/skills/`) & Versioned Skills (`## Section: Custom Skills`, `skills` category):**
+   - **Export:** Extend `"skills"` export in `generate_config_export_bundle()` to scan **both** `GLOBAL_SKILLS_DIR` (`~/.gemini/config/skills/`) **and** `CROSS_TOOL_SKILLS_DIR` (`~/.agents/skills/`), strictly excluding `BUILTIN_SKILLS_DIR` and workspace-local `.agents/skills/`. Support both depth-1 (`<root>/<slug>/SKILL.md`) and depth-2 versioned (`<root>/<pkg>/<ver>/SKILL.md`, per Spec 01 `§3.5`) directories, skipping escaping symlinks (`os.path.commonpath`), `__pycache__`, and dotfiles. Preserve the exact original root and relative folder in `- **Folder**: \`~/.gemini/config/skills/<path>/\`` or `- **Folder**: \`~/.agents/skills/<path>/\``.
+   - **Restore:** Extend `## Section: Custom Skills` restore in `restore_configurations_bundle()` to resolve the target root from `- **Folder**:` (strictly allowlisting only `~/.gemini/config/skills/...` and `~/.agents/skills/...`, defaulting to `GLOBAL_SKILLS_DIR` for legacy `.agy.md` bundles). Validate depth-1 (`<slug>`) and depth-2 (`<pkg>/<ver>`) segments against `SKILL_NAME_RE` / `SKILL_VERSION_RE` with `os.path.commonpath()` confinement, preserve existing directories (`[PRESERVED]`), and broadcast refreshed `skills_list` afterward.
+
 ---
 
 ### Feature 7 (Q8): Live Context % & Active Model Quota Pill (`agy 1.5.8`, `1.5.17`, `1.5.22`, `1.5.30`, `1.5.31`, `1.6.5`)
@@ -328,6 +362,7 @@ The following `agy 1.5.x`–`1.6.x` features are **explicitly excluded** from `v
 - [ ] **AC-3.7 (Q8):** Header/composer pill populates on launch and displays live `ctx XX% · YY%` using deterministic 3-tier family matching (hiding quota `%` cleanly when unavailable, zero `NaN%` on draft), opening the Context & Quota bottom sheet with 1-tap `Compact Now` and formatted reset countdowns.
 - [ ] **AC-3.8 (Q9):** Active subagents/swarm workers (excluding normal branched conversations) display in the lightweight status strip with sanitized `type: role` + model badge; tapping opens the read-only Child Agent Inspector sheet.
 - [ ] **AC-3.9 (Mobile & Security):** All new buttons/pills meet `44px` minimum height, `z-index: 10+`, `touch-action: manipulation`, and plugin OAuth URLs route strictly through `AndroidApp.openUrl()`.
+- [ ] **AC-3.10 (Backup & Restore — Plugins & Agent Skills):** `.agy.md` export/restore includes user-installed plugins (`## Section: Plugins`, excluding built-in plugins and OAuth secrets) and both `~/.gemini/config/skills/` and `~/.agents/skills/` (including depth-2 versioned skills under `## Section: Custom Skills`) with Backup & Restore UI checkboxes/tallies. Existing entries report `[PRESERVED]`; local plugins with `hooks.json` are pre-disabled in `config.json` before files land on disk, remote plugins with hooks are queued in `pending_hook_review` instead of auto-installed, and skill paths enforce `SKILL_NAME_RE`/`SKILL_VERSION_RE` + `commonpath` confinement while keeping legacy `.agy.md` backups restoring cleanly to `~/.gemini/config/skills/`.
 
 ---
 
@@ -393,6 +428,14 @@ The following `agy 1.5.x`–`1.6.x` features are **explicitly excluded** from `v
   - **Steps:** Ask the agent to run 2 parallel `research` subagents on the codebase. Observe the strip while they run, tap a worker chip to open the **Child Agent Inspector** bottom sheet, inspect live tail steps, close the sheet, and wait for subagents to finish.
   - **Expected:** Strip appears only while subagents are active (hides when idle, does not show normal branched chats as subagents), chips show sanitized role + model + elapsed timer, tapping opens the read-only transcript tail without crashing, and strip hides once idle.
 
+- **MT-3.11 — Backup & Restore of Plugins & Cross-Tool Agent Skills (`~/.agents/skills/`)**
+  - **Steps:**
+    1. Have a user-installed hook-free plugin, a plugin containing `hooks.json`, a skill in `~/.gemini/config/skills/`, and a skill (plus a versioned `<pkg>/<ver>/SKILL.md`) in `~/.agents/skills/`.
+    2. Open **Settings [⚙] → Backup & Restore**, verify **Plugins** (`chkExportPlugins`) is checked, and export an encrypted `.agy.md` backup.
+    3. Remove or disable the test plugins/skills (or restore onto a clean state) and import the `.agy.md` backup.
+    4. Review the import confirmation tallies and completion summary.
+  - **Expected:** Export includes user plugins (excluding built-in `swarm` and plugin OAuth secrets) and skills from both `~/.gemini/config/skills/` and `~/.agents/skills/` (including versioned skills). On import, hook-free plugins restore with their exported enabled/disabled state; plugins with `hooks.json` stay disabled (local-bundled) or queued in `pending_hook_review` (remote-sourced) until explicitly approved via the **Hook Security Review** bottom sheet; `~/.agents/skills/` entries restore back to `~/.agents/skills/` (not collapsed into `~/.gemini/config/skills/`).
+
 ### 6.2 Manual Regression Tests
 
 - **REG-3.1 — Composer Touch Targets, Keyboard & Android Back-Button Navigation**
@@ -408,8 +451,8 @@ The following `agy 1.5.x`–`1.6.x` features are **explicitly excluded** from `v
   - **Expected:** Search, rename, and delete continue working cleanly; deleting a pinned/starred/grouped conversation cleanly removes its stale ID from `conversation_org`.
 
 - **REG-3.4 — Existing `.agy.md` Backup/Restore Zero-Overwrite Invariant**
-  - **Steps:** Export and re-import an encrypted `.agy.md` backup when existing SSH keys, API keys, skills, MCP servers, and Alpine packages are already present.
-  - **Expected:** All existing credentials, skills, MCPs, and packages report `[PRESERVED]` with zero overwrites, while `conversation_org` restores cleanly.
+  - **Steps:** Export and re-import an encrypted `.agy.md` backup when existing SSH keys, API keys, skills (both `~/.gemini/config/skills/` and `~/.agents/skills/`), plugins, MCP servers, and Alpine packages are already present. Also import an older `.agy.md` backup that omits `- **Folder**: ~/.agents/skills/`.
+  - **Expected:** All existing credentials, skills, plugins, MCPs, and packages report `[PRESERVED]` with zero overwrites, `conversation_org` restores cleanly, and legacy skill entries without `~/.agents/skills/` continue restoring into `~/.gemini/config/skills/`.
 
 - **REG-3.5 — Multi-Session Switching & App Reconnect State Integrity**
   - **Steps:** While a session has an active checklist pill, subagent strip, and context pill, switch to another Android app for 30+ seconds and return to Antigravity Studio.
