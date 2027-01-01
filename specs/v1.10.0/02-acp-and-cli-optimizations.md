@@ -1,5 +1,7 @@
 # Module 02: ACP & CLI Optimizations (Retiring Legacy Workarounds)
 
+> **Status:** **COMPLETED & VERIFIED (2027-01-01)** — All Acceptance Criteria (`AC-2.1`–`AC-2.8`), Optimization Tests (`MT-2.1`–`MT-2.9`), and Regression Tests (`REG-2.1`–`REG-2.4`) passed on device.
+
 ## 1. Executive Summary & Architectural Goal
 
 Because Antigravity Studio `v1.10.0` raises its engine floor to **`agy >= 1.6.6`**, the backend (`agy-ui/server.py`) can retire large blocks of fragile workaround code originally written for `agy 1.4.x`–`1.5.1`:
@@ -308,7 +310,7 @@ Guard all cleanup operations under `STORAGE_CLEANUP_LOCK` and exclude active ses
   - **Steps:** Ask the agent to start a short background command (e.g., 10s sleep/echo) and verify completion notification arrives automatically. Next, ask it to start a local dummy HTTP daemon (`python3 -m http.server 0` with `IsDaemon=True`), wait for the turn to finish, verify the background task indicator stays visible while idle, and tap **Stop** on the task.
   - **Expected:** Non-daemon task completes cleanly inside the turn lifecycle; daemon task stays tracked even while idle and terminates cleanly when **Stop** is tapped.
 
-- [ ] **REG-2.2 — Pending Prompt + Attachment Retry After Auth Expiry**
+- [x] **REG-2.2 — Pending Prompt + Attachment Retry After Auth Expiry** *(PASSED — 2027-01-01)*
   - **Steps:** Sign out, attach an image + type a prompt, tap Send to trigger the auth overlay, complete sign-in.
   - **Expected:** After sign-in completes, the pending prompt **and** its attachment automatically retry and succeed without losing the file, and the user prompt + image bubble remain visible immediately in the chat UI without reloading.
 
